@@ -17,7 +17,13 @@ export function readLineByLine() {
 
                 return acc + rest;
             },
-            {accumulator: "", readableObjectMode: true, writableObjectMode: false},
+            {
+                accumulator: "",
+                // The last line has no line break: push it, even when the last chunk had complete lines
+                finalize: (rest) => (rest !== "" ? [rest] : undefined),
+                readableObjectMode: true,
+                writableObjectMode: false,
+            },
         ),
         flattenArray(),
     );

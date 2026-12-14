@@ -77,7 +77,7 @@ describe("accumulateData", () => {
             });
     });
 
-    it("should push remaining accumulator when last chunk has flushed", (done) => {
+    it("can push remaining accumulator when last chunk has flushed (finalize)", (done) => {
         const result: string[][] = [];
         const source = createStream();
         source.push("a1");
@@ -95,7 +95,10 @@ describe("accumulateData", () => {
                         }
                         return [...acc, data];
                     },
-                    {accumulator: [] as string[]},
+                    {
+                        accumulator: [] as string[],
+                        finalize: (acc: string[]) => (acc.length > 0 ? acc : undefined),
+                    },
                 ),
             )
             .pipe(writeData((data: string[]) => result.push(data)))
@@ -105,7 +108,7 @@ describe("accumulateData", () => {
             });
     });
 
-    it("should not push anything when source is empty", (done) => {
+    it("should push initial accumulator when source is empty (like reduce)", (done) => {
         const result: string[][] = [];
         const source = createStream();
         source.push(null);
@@ -114,7 +117,7 @@ describe("accumulateData", () => {
             .pipe(accumulateData((acc, data: string) => [...acc, data], {accumulator: [] as string[]}))
             .pipe(writeData((data: string[]) => result.push(data)))
             .on("finish", () => {
-                deepStrictEqual(result, []);
+                deepStrictEqual(result, [[]]);
                 done();
             });
     });
@@ -339,5 +342,126 @@ describe("accumulateData", () => {
         );
 
         deepStrictEqual(result, [1, 2]);
+    });
+
+    it("should not push accumulator used as a state when last chunk has flushed (counter)", async () => {
+        const result: unknown[] = [];
+
+        await oleoduc(
+            streamArray(["a", "b", "c"]),
+            accumulateData(
+                (index: number, data: string, flush) => {
+                    flush({data, index});
+                    return index + 1;
+                },
+                {accumulator: 0},
+            ),
+            writeData((data: unknown) => {
+                result.push(data);
+            }),
+        );
+
+        deepStrictEqual(result, [
+            {data: "a", index: 0},
+            {data: "b", index: 1},
+            {data: "c", index: 2},
+        ]);
+    });
+
+    it("should not push accumulator used as a state when last chunk has flushed (set)", async () => {
+        const result: unknown[] = [];
+
+        await oleoduc(
+            streamArray(["a", "b", "a", "c"]),
+            accumulateData(
+                (seen: Set<string>, data: string, flush) => {
+                    if (!seen.has(data)) {
+                        seen.add(data);
+                        flush(data);
+                    }
+                    return seen;
+                },
+                {accumulator: new Set<string>()},
+            ),
+            writeData((data: unknown) => {
+                result.push(data);
+            }),
+        );
+
+        deepStrictEqual(result, ["a", "b", "c"]);
+    });
+
+    it("should not push accumulator twice when a copy has been flushed", async () => {
+        const result: number[][] = [];
+
+        await oleoduc(
+            streamArray([1, 2, 3]),
+            accumulateData(
+                (acc: number[], data: number, flush) => {
+                    acc.push(data);
+                    flush([...acc]);
+                    return acc;
+                },
+                {accumulator: [] as number[]},
+            ),
+            writeData((data: number[]) => {
+                result.push(data);
+            }),
+        );
+
+        deepStrictEqual(result, [[1], [1, 2], [1, 2, 3]]);
+    });
+
+    it("should push an empty remainder when source is not empty", async () => {
+        const result: number[][] = [];
+
+        await oleoduc(
+            streamArray([1, 3, 5]),
+            accumulateData(
+                (acc: number[], data: number) => {
+                    return data % 2 === 0 ? [...acc, data] : acc;
+                },
+                {accumulator: [] as number[]},
+            ),
+            writeData((data: number[]) => {
+                result.push(data);
+            }),
+        );
+
+        deepStrictEqual(result, [[]]);
+    });
+
+    it("can finalize accumulator with an async function", async () => {
+        const result: string[] = [];
+
+        await oleoduc(
+            streamArray(["j", "o", "h", "n"]),
+            accumulateData((acc: string, data: string) => acc + data, {
+                accumulator: "",
+                finalize: async (acc: string) => acc.toUpperCase(),
+            }),
+            writeData((data: string) => {
+                result.push(data);
+            }),
+        );
+
+        deepStrictEqual(result, ["JOHN"]);
+    });
+
+    it("should not push anything when finalize returns undefined", async () => {
+        const result: string[] = [];
+
+        await oleoduc(
+            streamArray(["j", "o"]),
+            accumulateData((acc: string, data: string) => acc + data, {
+                accumulator: "",
+                finalize: () => undefined,
+            }),
+            writeData((data: string) => {
+                result.push(data);
+            }),
+        );
+
+        deepStrictEqual(result, []);
     });
 });

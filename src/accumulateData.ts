@@ -1,6 +1,10 @@
 import {Transform, TransformCallback, TransformOptions} from "stream";
 
-export type AccumulateDataOptions<TAcc> = TransformOptions & {accumulator?: TAcc};
+export type AccumulateDataFinalize<TAcc, TOutput> = (acc: TAcc) => Promise<TOutput | undefined> | TOutput | undefined;
+export type AccumulateDataOptions<TAcc, TOutput = unknown> = TransformOptions & {
+    accumulator?: TAcc;
+    finalize?: AccumulateDataFinalize<TAcc, TOutput>;
+};
 export type AccumulateDataCallback<TInput, TOutput, TAcc> = (
     acc: TAcc,
     data: TInput,
@@ -9,22 +13,32 @@ export type AccumulateDataCallback<TInput, TOutput, TAcc> = (
 
 class AccumulateData<TInput, TOutput, TAcc> extends Transform {
     private accumulate: AccumulateDataCallback<TInput, TOutput, TAcc>;
+    private finalize: AccumulateDataFinalize<TAcc, TOutput> | undefined;
     private acc: TAcc;
-    private lastFlushed: unknown;
+    private flushed: boolean;
     private pendingFlushes: Array<() => void>;
 
-    constructor(accumulate: AccumulateDataCallback<TInput, TOutput, TAcc>, acc: TAcc, options: TransformOptions) {
+    constructor(
+        accumulate: AccumulateDataCallback<TInput, TOutput, TAcc>,
+        acc: TAcc,
+        finalize: AccumulateDataFinalize<TAcc, TOutput> | undefined,
+        options: TransformOptions,
+    ) {
         super(options);
         this.accumulate = accumulate;
+        this.finalize = finalize;
         this.acc = acc;
-        this.lastFlushed = undefined;
+        this.flushed = false;
         this.pendingFlushes = [];
     }
 
     async _transform(chunk: TInput, encoding: BufferEncoding, callback: TransformCallback) {
         try {
-            this.lastFlushed = undefined; // Only data flushed by the last chunk can make the remainder redundant
-            this.acc = await this.accumulate(this.acc, chunk, (data: TOutput) => this.flushData(data));
+            this.flushed = false;
+            this.acc = await this.accumulate(this.acc, chunk, (data: TOutput) => {
+                this.flushed = true;
+                return this.flushData(data);
+            });
             callback();
         } catch (e) {
             callback(e as Error);
@@ -43,16 +57,24 @@ class AccumulateData<TInput, TOutput, TAcc> extends Transform {
         super._destroy(error, callback);
     }
 
-    _flush(callback: TransformCallback) {
-        // Push what remains, unless it is empty or has just been flushed as is by the last chunk
-        if (!isEmpty(this.acc) && this.acc !== this.lastFlushed) {
-            this.push(this.acc);
+    async _flush(callback: TransformCallback) {
+        try {
+            if (this.finalize) {
+                // The caller decides what remains to be pushed
+                const remainder = await this.finalize(this.acc);
+                if (remainder !== undefined) {
+                    this.push(remainder);
+                }
+            } else if (!this.flushed) {
+                this.push(this.acc);
+            }
+            callback();
+        } catch (e) {
+            callback(e as Error);
         }
-        callback();
     }
 
     private flushData(data: TOutput): Promise<void> {
-        this.lastFlushed = data;
         const backpressure = !this.push(data);
         if (!backpressure || this.destroyed) {
             return Promise.resolve();
@@ -70,12 +92,12 @@ class AccumulateData<TInput, TOutput, TAcc> extends Transform {
 
 export function accumulateData<TInput, TOutput, TAcc = TInput>(
     accumulate: AccumulateDataCallback<TInput, TOutput, TAcc>,
-    options: AccumulateDataOptions<TAcc> = {},
+    options: AccumulateDataOptions<TAcc, TOutput> = {},
 ): NodeJS.ReadWriteStream {
-    const {accumulator, ...rest} = options;
+    const {accumulator, finalize, ...rest} = options;
     const acc = (accumulator === undefined ? null : accumulator) as TAcc;
 
-    return new AccumulateData(accumulate, acc, {objectMode: true, ...withoutStreamMethods(rest)});
+    return new AccumulateData(accumulate, acc, finalize, {objectMode: true, ...withoutStreamMethods(rest)});
 }
 
 const STREAM_METHODS = ["transform", "flush", "read", "write", "writev", "final", "destroy", "construct"];
@@ -89,8 +111,4 @@ function withoutStreamMethods(options: TransformOptions): TransformOptions {
         }
     }
     return safeOptions;
-}
-
-function isEmpty(value: unknown): boolean {
-    return value === null || value === undefined || value === "" || (Array.isArray(value) && value.length === 0);
 }

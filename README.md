@@ -81,6 +81,8 @@ for await (const data of csvStream) {
 
 # API
 
+Upgrading from 0.9.x? See [MIGRATION.md](MIGRATION.md).
+
 * [accumulateData](#accumulatedatacallback-options)
 * [concatStreams](#concatstreamsstreams-options)
 * [filterData](#filterdatacallback-options)
@@ -104,11 +106,13 @@ Allows data to be accumulated before piping them to the next step. It can be use
 
 - `callback`: a function with signature `function(acc, data, flush)` that must return the accumulated data (can be a
   promise). Call `flush` to push the data accumulated yet. `flush` returns a promise resolved when the next step is ready
-  for more data: await it to honor backpressure when flushing many times for a single chunk. At the end of the stream,
-  the remaining accumulator is pushed unless it is empty (`null`, `undefined`, `""`, `[]`) or has just been flushed as is
-  by the last chunk;
+  for more data: await it to honor backpressure when flushing many times for a single chunk;
 - `options`:
     - `accumulator`: Initial value of the accumulator (default: undefined)
+    - `finalize`: A function with signature `function(acc)` called at the end of the stream, that returns what remains to
+      be pushed, or `undefined` to push nothing (can be a promise). Without `finalize`, the accumulator is pushed at the end
+      of the stream only if the last chunk did not call `flush` (on an empty source, the initial accumulator is pushed,
+      like `Array.prototype.reduce`)
     - `*`: The rest of the options is passed
       to [stream.Transform](https://nodejs.org/api/stream.html#stream_class_stream_transform)
 
@@ -166,6 +170,34 @@ await oleoduc(
   "John Doe",
   "Robert Hue"
 ]
+```
+
+Group consecutive values by key (`finalize` pushes the last group)
+
+```js
+const { oleoduc, accumulateData, writeData } = require("oleoduc");
+const { Readable } = require("stream");
+
+const source = Readable.from(["a1", "a2", "b1"]);
+
+await oleoduc(
+  source,
+  accumulateData((group, data, flush) => {
+    if (group.length > 0 && group[0][0] !== data[0]) {
+      flush(group); // The key has changed: push the previous group
+      return [data];
+    }
+    return [...group, data];
+  }, {
+    accumulator: [],
+    finalize: (group) => (group.length > 0 ? group : undefined),
+  }),
+  writeData((group) => console.log(group))
+);
+
+// --> Output:
+["a1", "a2"]
+["b1"]
 ```
 
 ## concatStreams(...streams, [options])
