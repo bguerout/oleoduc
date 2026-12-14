@@ -15,7 +15,24 @@ Each change below comes with what to do to keep your code working.
 
 | Change | What to do |
 |---|---|
-| No empty group `[]` is pushed on an empty source | Remove the code that ignored this empty group. To get the previous behaviour, use `accumulateData` with `finalize: (group) => group`. |
+| No empty group `[]` is pushed on an empty source | Remove the code that ignored this empty group, or keep the previous behaviour with the snippet below. |
+
+To keep the 0.9.x behaviour of `groupData` (an empty group `[]` on an empty source), use `accumulateData` without `finalize`:
+
+```js
+const { accumulateData } = require("oleoduc");
+
+function groupDataLegacy({ size = 1 } = {}) {
+  return accumulateData((acc, data, flush) => {
+    const group = [...acc, data];
+    if (group.length === size) {
+      flush(group);
+      return [];
+    }
+    return group;
+  }, { accumulator: [] });
+}
+```
 
 ## readLineByLine
 
