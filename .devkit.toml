@@ -30,3 +30,12 @@ label = "Missing tests"
 model = "sonnet"
 paths = ["src/**"]
 when = "a src/ file whose behaviour changes without a test under test/ created or modified in the same diff that would fail without the change"
+
+[[advisors]]
+key = "regression"
+agent = "oleoduc-regression-advisor"
+code = "REG"
+label = "Regressions"
+# Opus: a regression is invisible in the output of a green test suite.
+model = "opus"
+paths = ["src/**"]
