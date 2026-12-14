@@ -75,4 +75,72 @@ describe("accumulateData", () => {
                 done();
             });
     });
+
+    it("should push remaining accumulator when last chunk has flushed", (done) => {
+        const result: string[][] = [];
+        const source = createStream();
+        source.push("a1");
+        source.push("a2");
+        source.push("b1");
+        source.push(null);
+
+        source
+            .pipe(
+                accumulateData(
+                    (acc, data: string, flush) => {
+                        if (acc.length > 0 && acc[0][0] !== data[0]) {
+                            flush(acc); // Key has changed, flush the previous group
+                            return [data]; // and start a new one with the current chunk
+                        }
+                        return [...acc, data];
+                    },
+                    {accumulator: [] as string[]},
+                ),
+            )
+            .pipe(writeData((data: string[]) => result.push(data)))
+            .on("finish", () => {
+                deepStrictEqual(result, [["a1", "a2"], ["b1"]]);
+                done();
+            });
+    });
+
+    it("should not push anything when source is empty", (done) => {
+        const result: string[][] = [];
+        const source = createStream();
+        source.push(null);
+
+        source
+            .pipe(accumulateData((acc, data: string) => [...acc, data], {accumulator: [] as string[]}))
+            .pipe(writeData((data: string[]) => result.push(data)))
+            .on("finish", () => {
+                deepStrictEqual(result, []);
+                done();
+            });
+    });
+
+    it("should not push accumulator twice when it has been flushed as is", (done) => {
+        const result: number[] = [];
+        const source = createStream();
+        source.push(1);
+        source.push(2);
+        source.push(3);
+        source.push(null);
+
+        source
+            .pipe(
+                accumulateData(
+                    (acc, data: number, flush) => {
+                        const total = acc + data;
+                        flush(total); // Running total
+                        return total;
+                    },
+                    {accumulator: 0},
+                ),
+            )
+            .pipe(writeData((data: number) => result.push(data)))
+            .on("finish", () => {
+                deepStrictEqual(result, [1, 3, 6]);
+                done();
+            });
+    });
 });

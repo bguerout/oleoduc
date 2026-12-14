@@ -13,16 +13,15 @@ export function accumulateData<TInput, TOutput, TAcc = TInput>(
 ): NodeJS.ReadWriteStream {
     const {accumulator, ...rest} = options;
     let acc = (accumulator === undefined ? null : accumulator) as TAcc;
-    let flushed = false;
+    let lastFlushed: unknown = undefined;
 
     return new Transform({
         objectMode: true,
         ...rest,
         transform: async function (chunk, encoding, callback) {
             try {
-                flushed = false;
                 acc = await accumulate(acc, chunk, (data: TOutput) => {
-                    flushed = true;
+                    lastFlushed = data;
                     this.push(data);
                 });
 
@@ -32,10 +31,15 @@ export function accumulateData<TInput, TOutput, TAcc = TInput>(
             }
         },
         flush(callback) {
-            if (!flushed) {
+            // Push what remains, unless it is empty or has already been flushed as is
+            if (!isEmpty(acc) && acc !== lastFlushed) {
                 this.push(acc);
             }
             callback();
         },
     });
+}
+
+function isEmpty(value: unknown): boolean {
+    return value === null || value === undefined || value === "" || (Array.isArray(value) && value.length === 0);
 }
