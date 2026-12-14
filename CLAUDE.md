@@ -19,7 +19,7 @@ Typical use cases: reading a file line by line and inserting each document into 
   - `parseArgs`: the last argument is taken as options if it is a plain object without a `pipe` method. It sets `objectMode: true` by default.
   - `wrapStreams` and `Duplexer`: choose the stream that represents the whole chain.
   - `pipeStreamsTogether`: forwards errors to that stream.
-- Parallelism in `transformData`, `filterData` and `writeData` relies on `parallel-transform` and `cyclist`, the only runtime dependencies.
+- Parallelism in `transformData` and `filterData` relies on `parallel-transform`, the only runtime dependency (with its types); `writeData` counts its running writes itself.
 
 ## Commands
 
