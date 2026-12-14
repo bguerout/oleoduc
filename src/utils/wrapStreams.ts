@@ -22,7 +22,10 @@ export function wrapStreams(streams: AnyStream[], options: TransformOptions = {}
     } else if (isReadableStream(first)) {
         wrapper = last;
     } else {
+        // This wrapper is not piped to the streams: it ends when the last one does
         wrapper = new PassThrough(options);
+        last.on("finish", () => wrapper.emit("finish"));
+        last.on("close", () => wrapper.emit("close"));
     }
 
     return {first, last, wrapper};

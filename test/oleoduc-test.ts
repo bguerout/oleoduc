@@ -1,6 +1,6 @@
 import {deepStrictEqual, fail} from "assert";
-import {Stream} from "stream";
-import {assertErrorMessage, createStream, delay} from "./testUtils.ts";
+import {PassThrough, Stream, Transform} from "stream";
+import {assertErrorMessage, createStream, delay, streamArray} from "./testUtils.ts";
 import {pipeStreams, oleoduc, transformData, writeData} from "../src/index.ts";
 
 describe("oleoduc", () => {
@@ -118,6 +118,23 @@ describe("oleoduc", () => {
         } catch (e) {
             assertErrorMessage(e, "You must provide at least one stream");
         }
+    });
+
+    it("should resolve once the last stream of a pipeStreams given last has processed every chunk", async () => {
+        const processed: number[] = [];
+        const last = new Transform({
+            objectMode: true,
+            transform: (chunk, encoding, callback) => {
+                setTimeout(() => {
+                    processed.push(chunk);
+                    callback();
+                }, 10);
+            },
+        });
+
+        await oleoduc(streamArray([1, 2, 3]), pipeStreams(new PassThrough({objectMode: true}), last));
+
+        deepStrictEqual(processed, [1, 2, 3]);
     });
 
     it("can read a stream of the old API", async () => {

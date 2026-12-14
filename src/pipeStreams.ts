@@ -18,15 +18,10 @@ export function pipeStreams<TLast extends NodeJS.ReadWriteStream | NodeJS.Writab
 ): PipeStreamsReturn<TLast> {
     const {params: streams, options} = parseArgs<AnyStream, PipeStreamsOptions>(args);
 
-    const {first, last, wrapper} = wrapStreams(streams, options);
+    const {last, wrapper} = wrapStreams(streams, options);
 
     if (isReadableStream(last)) {
         decorateWithAsyncIterator(wrapper as Readable);
-    }
-
-    if (wrapper !== last && wrapper !== first) {
-        last.on("finish", () => wrapper.emit("finish")); // Needed by nodejs 12 and previous
-        last.on("close", () => wrapper.emit("close"));
     }
 
     pipeStreamsTogether(streams, wrapper);

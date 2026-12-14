@@ -1,5 +1,5 @@
 import {deepStrictEqual, fail, notStrictEqual, ok, strictEqual, throws} from "assert";
-import {PassThrough, Stream, Transform} from "stream";
+import {PassThrough, Stream, Transform, Writable} from "stream";
 import {createSlowStream, createStream, delay, streamArray} from "./testUtils.ts";
 import {oleoduc, pipeStreams, flattenArray, transformData, writeData} from "../src/index.ts";
 
@@ -266,8 +266,158 @@ describe("pipeStreams", () => {
         chain.write("a");
         chain.end("b");
         await lastFinish;
+        await delay(() => {}, 20);
 
-        ok(finishes.indexOf(true) !== -1, `finish emitted while last stream finished: ${finishes}`);
+        deepStrictEqual(finishes, [true]);
+    });
+
+    it("should emit close once when the last stream closes", async () => {
+        const last = new PassThrough({objectMode: true});
+        const lastClose = new Promise((resolve) => last.on("close", resolve));
+        const chain = pipeStreams(new PassThrough({objectMode: true}), last);
+        let closes = 0;
+        chain.on("close", () => closes++);
+
+        chain.resume();
+        chain.end("a");
+        await new Promise((resolve) => chain.on("finish", resolve));
+        last.destroy(); // Node 12 and previous do not close a stream once it has ended
+        await lastClose;
+        await delay(() => {}, 20);
+
+        strictEqual(closes, 1);
+    });
+
+    it("should finish when the last stream finishes without closing", async () => {
+        const last = new PassThrough({objectMode: true, autoDestroy: false});
+        const chain = pipeStreams(new PassThrough({objectMode: true}), last);
+        const finish = new Promise((resolve) => chain.on("finish", resolve));
+
+        chain.resume();
+        chain.end("a");
+
+        await finish;
+    });
+
+    it("should finish when the last stream has been destroyed before the end", async () => {
+        const last = new PassThrough({objectMode: true});
+        const chain = pipeStreams(new PassThrough({objectMode: true}), last);
+        const finish = new Promise((resolve) => chain.on("finish", resolve));
+
+        chain.resume();
+        chain.write("a");
+        last.destroy();
+        await delay(() => {}, 10);
+        chain.end();
+
+        await finish;
+    });
+
+    it("should finish when the last stream is destroyed while the chain ends", async () => {
+        const last = new Transform({
+            objectMode: true,
+            transform: (chunk, encoding, callback) => {
+                setTimeout(() => callback(null, chunk), 50);
+            },
+        });
+        const chain = pipeStreams(new PassThrough({objectMode: true}), last);
+        const finish = new Promise((resolve) => chain.on("finish", resolve));
+
+        chain.resume();
+        chain.end("a");
+        await delay(() => {}, 10);
+        last.destroy();
+
+        await finish;
+    });
+
+    it("should finish when the last stream has finished before the chain ends", async () => {
+        let taken = false;
+        const takeOne = new Transform({
+            objectMode: true,
+            transform(chunk, encoding, callback) {
+                if (!taken) {
+                    taken = true;
+                    this.push(chunk);
+                    this.push(null);
+                }
+                callback();
+            },
+        });
+        const last = new PassThrough({objectMode: true, autoDestroy: false});
+        const chain = pipeStreams(new PassThrough({objectMode: true}), takeOne, last);
+        const finish = new Promise((resolve) => chain.on("finish", resolve));
+
+        chain.resume();
+        chain.write("a");
+        chain.write("b");
+        await new Promise((resolve) => last.on("finish", resolve));
+        chain.end();
+
+        await finish;
+    });
+
+    it("should finish when the last stream has failed before the chain ends", async () => {
+        const chain = pipeStreams(
+            new PassThrough({objectMode: true}),
+            transformData(() => {
+                throw new Error("boom");
+            }),
+        );
+        const finish = new Promise((resolve) => chain.on("finish", resolve));
+        const error = new Promise((resolve) => chain.on("error", resolve));
+
+        chain.resume();
+        chain.write("a");
+        await error;
+        await delay(() => {}, 10);
+        chain.end();
+
+        await finish;
+    });
+
+    it("should emit close when the last stream is destroyed before its end", async () => {
+        const last = new PassThrough({objectMode: true});
+        const chain = pipeStreams(new PassThrough({objectMode: true}), last);
+        const close = new Promise((resolve) => chain.on("close", resolve));
+
+        chain.resume();
+        chain.write("a");
+        last.destroy();
+
+        await close;
+    });
+
+    it("should emit close once when the last stream closes, with autoDestroy off", async () => {
+        const last = new PassThrough({objectMode: true});
+        const chain = pipeStreams(new PassThrough({objectMode: true}), last, {objectMode: true, autoDestroy: false});
+        let closes = 0;
+        chain.on("close", () => closes++);
+
+        chain.resume();
+        chain.end("a");
+        await new Promise((resolve) => chain.on("finish", resolve));
+        last.destroy();
+        await delay(() => {}, 20);
+
+        strictEqual(closes, 1);
+    });
+
+    it("should not emit close a second time when the first stream is returned", async () => {
+        const first = new PassThrough({objectMode: true});
+        const last = new Writable({objectMode: true, write: (chunk, encoding, callback) => callback()});
+        const chain = pipeStreams(first, last);
+        let closes = 0;
+        chain.on("close", () => closes++);
+
+        chain.end("a");
+        await new Promise((resolve) => last.on("finish", resolve));
+        await delay(() => {}, 20);
+        first.destroy(); // Node 12 and previous do not close a stream once it has ended
+        last.destroy();
+        await delay(() => {}, 20);
+
+        strictEqual(closes, 1);
     });
 
     it("should not buffer more than its highWaterMark when the consumer is slow", async () => {
@@ -294,5 +444,23 @@ describe("pipeStreams", () => {
         const last = writeData(() => {});
 
         notStrictEqual(pipeStreams(new Stream() as unknown as NodeJS.ReadableStream, last), last);
+    });
+
+    it("should emit finish and close when the last stream after a stream of the old API does", async () => {
+        const legacy = new Stream();
+        const last = new PassThrough({objectMode: true});
+        const chain = pipeStreams(legacy as unknown as NodeJS.ReadableStream, last);
+        const events: string[] = [];
+        chain.on("finish", () => events.push("finish"));
+        chain.on("close", () => events.push("close"));
+
+        legacy.emit("data", "a");
+        legacy.emit("end");
+        last.resume();
+        await new Promise((resolve) => last.on("finish", resolve));
+        last.destroy(); // Node 12 and previous do not close a stream once it has ended
+        await delay(() => {}, 20);
+
+        deepStrictEqual(events, ["finish", "close"]);
     });
 });
