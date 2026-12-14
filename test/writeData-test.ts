@@ -1,5 +1,5 @@
 import {deepStrictEqual, fail, strictEqual} from "assert";
-import {createStream, streamArray} from "./testUtils.ts";
+import {assertErrorMessage, createStream, delay, streamArray} from "./testUtils.ts";
 import {oleoduc, writeData} from "../src/index.ts";
 
 describe("writeData", () => {
@@ -164,5 +164,50 @@ describe("writeData", () => {
                 fail();
                 done();
             });
+    });
+    it("should keep writing when each write ends before the next chunk comes (parallel)", async () => {
+        const written: number[] = [];
+        const source = createStream();
+        const done = oleoduc(
+            source,
+            writeData(
+                (data: number) => {
+                    written.push(data);
+                },
+                {parallel: 3},
+            ),
+        );
+
+        for (const value of [1, 2, 3]) {
+            source.push(value);
+            await delay(() => {}, 5);
+        }
+        source.push(null);
+        await done;
+
+        deepStrictEqual(written, [1, 2, 3]);
+    });
+
+    it("should emit a single error when several parallel writes fail", async () => {
+        const errors: string[] = [];
+        const stream = writeData(
+            async (data: number) => {
+                await delay(() => {}, data * 10);
+                throw new Error(`error ${data}`);
+            },
+            {parallel: 3},
+        );
+        stream.on("error", (e: Error) => errors.push(e.message));
+
+        try {
+            await oleoduc(streamArray([1, 2, 3]), stream);
+            fail();
+        } catch (e) {
+            assertErrorMessage(e, "error 1");
+        }
+        // Let the other writes end
+        await delay(() => {}, 50);
+
+        deepStrictEqual(errors, ["error 1"]);
     });
 });
