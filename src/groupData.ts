@@ -5,14 +5,13 @@ export type GroupDataOptions<TInput> = {size?: number} & AccumulateDataOptions<A
 export function groupData<TInput>(options: GroupDataOptions<TInput> = {}): NodeJS.ReadWriteStream {
     return accumulateData<TInput, Array<TInput>, Array<TInput>>(
         (acc, data, flush) => {
-            const group = [...acc, data];
-            const groupSize = options.size || 1;
-            if (group.length === groupSize) {
-                flush(group);
+            // The group is mutated in place: copying it for each item costs size² / 2 copies
+            acc.push(data);
+            if (acc.length === (options.size || 1)) {
+                flush(acc);
                 return [];
-            } else {
-                return group;
             }
+            return acc;
         },
         {
             ...options,
