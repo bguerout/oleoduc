@@ -1,20 +1,13 @@
 import {Readable} from "stream";
 
-type ToAsyncIteratorOptions = {
-    chunkSize?: number;
-};
-
 /**
  * Adapted from
  *  - https://iximiuz.com/en/posts/nodejs-readable-streams-distilled/
  *  - https://www.derpturkey.com/nodejs-async-generators-for-streaming/
  * @param stream
- * @param options
  * @returns {AsyncGenerator<*, void, *>}
  */
-export async function* toAsyncIterator(stream: NodeJS.ReadableStream, options: ToAsyncIteratorOptions = {}) {
-    const chunkSize = options.chunkSize || 1;
-
+export async function* toAsyncIterator(stream: NodeJS.ReadableStream) {
     if (typeof stream.read !== "function") {
         //FIXME seems not used
         stream = new Readable().wrap(stream);
@@ -30,7 +23,8 @@ export async function* toAsyncIterator(stream: NodeJS.ReadableStream, options: T
     });
 
     while (!ended) {
-        const chunk = stream.read(chunkSize);
+        // Without size, a binary stream returns all its buffered data and an object stream a single object
+        const chunk = stream.read();
         if (chunk !== null) {
             yield chunk;
             continue;
