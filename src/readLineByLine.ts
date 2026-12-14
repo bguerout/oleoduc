@@ -8,9 +8,11 @@ export function readLineByLine() {
     const decoder = new StringDecoder("utf8");
 
     return pipeStreams(
-        accumulateData<Buffer | string, string[], string>(
+        accumulateData<unknown, string[], string>(
             (acc, data, flush) => {
-                const lines = (typeof data === "string" ? data : decoder.write(data)).split(/\r?\n/);
+                // The writable side is in object mode and accepts any value: only bytes need the decoder
+                const text = Buffer.isBuffer(data) ? decoder.write(data) : String(data);
+                const lines = text.split(/\r?\n/);
                 const rest = lines.pop() || "";
 
                 if (lines.length > 0) {

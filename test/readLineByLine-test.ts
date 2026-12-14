@@ -54,6 +54,34 @@ describe("readLineByLine", () => {
         deepStrictEqual(result, ["ab", "😀"]);
     });
 
+    it("should read chunks that are neither strings nor buffers as text", async () => {
+        const result: string[] = [];
+
+        await oleoduc(
+            streamArray([12, "\n", 34]),
+            readLineByLine(),
+            writeData((data: string) => {
+                result.push(data);
+            }),
+        );
+
+        deepStrictEqual(result, ["12", "34"]);
+    });
+
+    it("should end with a replacement character when the source stops in the middle of a character", async () => {
+        const result: string[] = [];
+
+        await oleoduc(
+            streamArray([Buffer.from("ab\n"), Buffer.from([0xc3])]),
+            readLineByLine(),
+            writeData((data: string) => {
+                result.push(data);
+            }),
+        );
+
+        deepStrictEqual(result, ["ab", "�"]);
+    });
+
     it("can read a stream line by line (CRLF)", (done) => {
         const result: string[] = [];
         const source = createStream();
