@@ -1,6 +1,6 @@
-import {deepStrictEqual} from "assert";
-import {accumulateData, flattenArray, writeData} from "../src/index.ts";
-import {createSlowStream, streamArray} from "./testUtils.ts";
+import {deepStrictEqual, ok} from "assert";
+import {accumulateData, flattenArray, oleoduc, writeData} from "../src/index.ts";
+import {createSlowStream, delay, streamArray} from "./testUtils.ts";
 
 describe("flattenArray", () => {
     it("can flat map an array", (done) => {
@@ -67,5 +67,38 @@ describe("flattenArray", () => {
                 deepStrictEqual(result, "_andré_bruno_robert_john_henri");
                 done();
             });
+    });
+
+    it("should push a chunk that is not an array as it is", async () => {
+        const result: number[] = [];
+
+        await oleoduc(
+            streamArray([[1, 2], 3]),
+            flattenArray(),
+            writeData((data: number) => {
+                result.push(data);
+            }),
+        );
+
+        deepStrictEqual(result, [1, 2, 3]);
+    });
+
+    it("should not buffer more than its highWaterMark when the consumer is slow", async () => {
+        const stream = flattenArray();
+        let maxBuffered = 0;
+        let count = 0;
+
+        await oleoduc(
+            streamArray([Array.from({length: 100}, (value, index) => index)]),
+            stream,
+            writeData(async () => {
+                maxBuffered = Math.max(maxBuffered, stream.readableLength);
+                count++;
+                await delay(() => {}, 1);
+            }),
+        );
+
+        deepStrictEqual(count, 100);
+        ok(maxBuffered <= stream.readableHighWaterMark, `${maxBuffered} chunks buffered`);
     });
 });

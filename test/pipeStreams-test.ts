@@ -1,6 +1,7 @@
-import {deepStrictEqual, fail} from "assert";
-import {createSlowStream, createStream} from "./testUtils.ts";
-import {pipeStreams, flattenArray, transformData, writeData} from "../src/index.ts";
+import {deepStrictEqual, fail, notStrictEqual, ok, strictEqual, throws} from "assert";
+import {PassThrough, Stream, Transform} from "stream";
+import {createSlowStream, createStream, delay, streamArray} from "./testUtils.ts";
+import {oleoduc, pipeStreams, flattenArray, transformData, writeData} from "../src/index.ts";
 
 describe("pipeStreams", () => {
     it("can pipe streams", (done) => {
@@ -196,5 +197,102 @@ describe("pipeStreams", () => {
                 deepStrictEqual(e.message, "write error");
                 done();
             });
+    });
+
+    it("should throw when no stream is given", () => {
+        throws(() => (pipeStreams as (...args: unknown[]) => unknown)(), /You must provide at least one stream/);
+    });
+
+    it("should return the stream itself when it is the only one", () => {
+        const stream = new PassThrough();
+
+        strictEqual(pipeStreams(stream), stream);
+    });
+
+    it("should return the last stream when the first one is only readable", () => {
+        const last = writeData(() => {});
+
+        strictEqual(pipeStreams(streamArray([]), last), last);
+    });
+
+    it("should return the first stream when the last one is only writable", () => {
+        const first = new PassThrough({objectMode: true});
+
+        strictEqual(
+            pipeStreams(
+                first,
+                writeData(() => {}),
+            ),
+            first,
+        );
+    });
+
+    it("should not make a chain ending with a writable iterable", () => {
+        const chain = pipeStreams(
+            streamArray([]),
+            writeData(() => {}),
+        );
+
+        strictEqual(Symbol.asyncIterator in chain, false);
+    });
+
+    it("should keep the binary mode given in options", () => {
+        type States = {_readableState: {objectMode: boolean}; _writableState: {objectMode: boolean}};
+        const chain = pipeStreams(new PassThrough(), new PassThrough(), {objectMode: false}) as unknown as States;
+
+        strictEqual(chain._readableState.objectMode, false);
+        strictEqual(chain._writableState.objectMode, false);
+    });
+
+    it("should emit finish once the last stream has finished", async () => {
+        const last = new Transform({
+            objectMode: true,
+            transform: (chunk, encoding, callback) => {
+                setTimeout(() => callback(null, chunk), 10);
+            },
+        });
+        let lastFinished = false;
+        const lastFinish = new Promise((resolve) => {
+            last.on("finish", () => {
+                lastFinished = true;
+                resolve(undefined);
+            });
+        });
+        const chain = pipeStreams(new PassThrough({objectMode: true}), last);
+        const finishes: boolean[] = [];
+        chain.on("finish", () => finishes.push(lastFinished));
+
+        chain.resume();
+        chain.write("a");
+        chain.end("b");
+        await lastFinish;
+
+        ok(finishes.indexOf(true) !== -1, `finish emitted while last stream finished: ${finishes}`);
+    });
+
+    it("should not buffer more than its highWaterMark when the consumer is slow", async () => {
+        const chain = pipeStreams(new PassThrough({objectMode: true}), new PassThrough({objectMode: true}));
+        let maxBuffered = 0;
+        const done = oleoduc(
+            chain,
+            writeData(async () => {
+                maxBuffered = Math.max(maxBuffered, chain.readableLength);
+                await delay(() => {}, 1);
+            }),
+        );
+
+        for (let i = 0; i < 100; i++) {
+            chain.write(String(i));
+        }
+        chain.end();
+        await done;
+
+        ok(maxBuffered <= chain.readableHighWaterMark, `${maxBuffered} chunks buffered`);
+    });
+
+    it("should wrap a stream of the old API into a new stream", () => {
+        const last = writeData(() => {});
+
+        notStrictEqual(pipeStreams(new Stream() as unknown as NodeJS.ReadableStream, last), last);
     });
 });

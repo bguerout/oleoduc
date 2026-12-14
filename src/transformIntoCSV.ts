@@ -40,6 +40,8 @@ export function transformIntoCSV<TInput extends Record<string, unknown>>(
         objectMode: true,
         transform: async function (chunk: TInput, encoding, cb) {
             try {
+                // Only the first chunk matters, counting down from 0 never comes back to 0
+                // Stryker disable next-line UpdateOperator: see above
                 if (lines++ === 0) {
                     if (bom) {
                         this.push("\ufeff");

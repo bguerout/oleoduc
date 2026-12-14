@@ -1,6 +1,6 @@
-import {deepStrictEqual} from "assert";
-import {createStream} from "./testUtils.ts";
-import {transformIntoJSON} from "../src/index.ts";
+import {deepStrictEqual, strictEqual} from "assert";
+import {createStream, streamArray} from "./testUtils.ts";
+import {oleoduc, transformIntoJSON, writeData} from "../src/index.ts";
 
 describe("transformIntoJSON", () => {
     it("can stream a json array", (done) => {
@@ -101,5 +101,35 @@ describe("transformIntoJSON", () => {
                 deepStrictEqual(JSON.parse(json), {preexisting: true, results: []});
                 done();
             });
+    });
+
+    async function toJSON(items: unknown[], options: Parameters<typeof transformIntoJSON>[0]) {
+        let json = "";
+        await oleoduc(
+            streamArray(items),
+            transformIntoJSON(options),
+            writeData((chunk: Buffer) => {
+                json += chunk.toString();
+            }),
+        );
+        return JSON.parse(json);
+    }
+
+    it("should name the array items by default when wrapping it", async () => {
+        deepStrictEqual(await toJSON([{a: 1}], {arrayWrapper: {total: 1}}), {total: 1, items: [{a: 1}]});
+        deepStrictEqual(await toJSON([], {arrayWrapper: {total: 0}}), {total: 0, items: []});
+    });
+
+    it("should push bytes, not objects", async () => {
+        const chunks: unknown[] = [];
+        await oleoduc(
+            streamArray([{a: 1}]),
+            transformIntoJSON(),
+            writeData((chunk: unknown) => {
+                chunks.push(chunk);
+            }),
+        );
+
+        strictEqual(chunks.length > 0 && chunks.every((chunk) => Buffer.isBuffer(chunk)), true);
     });
 });

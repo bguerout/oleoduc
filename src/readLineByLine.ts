@@ -5,6 +5,7 @@ import {pipeStreams} from "./pipeStreams.ts";
 
 export function readLineByLine() {
     // Keeps the bytes of a character split between two chunks until its end comes
+    // Stryker disable next-line StringLiteral: utf8 is also the default encoding
     const decoder = new StringDecoder("utf8");
 
     return pipeStreams(
@@ -30,8 +31,10 @@ export function readLineByLine() {
                     const last = rest + decoder.end();
                     return last !== "" ? [last] : undefined;
                 },
+                // Stryker disable BooleanLiteral: no effect, the objectMode set by accumulateData replaces both
                 readableObjectMode: true,
                 writableObjectMode: false,
+                // Stryker restore BooleanLiteral
             },
         ),
         flattenArray(),

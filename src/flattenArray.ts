@@ -18,6 +18,7 @@ class TransformArray<T = unknown> extends Transform {
             while (index < array.length) {
                 const item = array[index++];
                 const backpressure = !this.push(item);
+                // Stryker disable next-line ConditionalExpression: pausing after every item only slows the flow down
                 if (backpressure) {
                     //Stop pushing items and prepare process to be resumed when read function will be called again.
                     this._resumeTransform = pushArrayItems;

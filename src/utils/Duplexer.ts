@@ -7,12 +7,15 @@ export class Duplexer extends Duplex {
     private output: Readable;
 
     constructor(input: Writable, output: Readable, options?: DuplexOptions) {
+        // wrapStreams always gives options, this default is never used
+        // Stryker disable next-line ObjectLiteral,BooleanLiteral: see above
         super(options || {writableObjectMode: true, readableObjectMode: true});
         this.input = input;
         this.output = output;
         this.output.on("end", () => this.push(null));
         this.output.on("data", (chunk) => {
             const backpressure = !this.push(chunk);
+            // Stryker disable next-line ConditionalExpression: pausing after every chunk only slows the flow down
             if (backpressure) {
                 this.output.pause();
             }

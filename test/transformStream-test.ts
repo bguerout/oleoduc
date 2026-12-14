@@ -1,6 +1,7 @@
-import {deepStrictEqual} from "assert";
-import {createSlowStream, createStream, delay, streamArray} from "./testUtils.ts";
-import {transformStream, writeData} from "../src/index.ts";
+import {deepStrictEqual, fail, ok} from "assert";
+import {Readable} from "stream";
+import {assertErrorMessage, createSlowStream, createStream, delay, streamArray} from "./testUtils.ts";
+import {oleoduc, transformStream, writeData} from "../src/index.ts";
 
 describe("transformStream", () => {
     it("should transform data into a stream", (done) => {
@@ -88,5 +89,45 @@ describe("transformStream", () => {
                 ]);
                 done();
             });
+    });
+
+    it("should propagate the error of a stream returned by the callback", async () => {
+        try {
+            await oleoduc(
+                streamArray(["a"]),
+                transformStream(
+                    () =>
+                        new Readable({
+                            objectMode: true,
+                            read() {
+                                this.destroy(new Error("boom"));
+                            },
+                        }),
+                ),
+                writeData(() => {}),
+            );
+            fail();
+        } catch (e) {
+            assertErrorMessage(e, "boom");
+        }
+    });
+
+    it("should not buffer more than its highWaterMark when the consumer is slow", async () => {
+        const stream = transformStream(() => streamArray(Array.from({length: 50}, (value, index) => index)));
+        let maxBuffered = 0;
+        let count = 0;
+
+        await oleoduc(
+            streamArray(["a", "b"]),
+            stream,
+            writeData(async () => {
+                maxBuffered = Math.max(maxBuffered, stream.readableLength);
+                count++;
+                await delay(() => {}, 1);
+            }),
+        );
+
+        deepStrictEqual(count, 100);
+        ok(maxBuffered <= stream.readableHighWaterMark, `${maxBuffered} chunks buffered`);
     });
 });

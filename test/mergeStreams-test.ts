@@ -1,7 +1,16 @@
-import {deepStrictEqual, ok} from "assert";
+import {deepStrictEqual, fail, ok} from "assert";
 import {Readable} from "stream";
-import {mergeStreams, writeData} from "../src/index.ts";
-import {streamArray} from "./testUtils.ts";
+import {mergeStreams, oleoduc, writeData} from "../src/index.ts";
+import {assertErrorMessage, delay, streamArray} from "./testUtils.ts";
+
+function later(items: string[], ms: number) {
+    const stream = new Readable({objectMode: true, read() {}});
+    setTimeout(() => {
+        items.forEach((item) => stream.push(item));
+        stream.push(null);
+    }, ms);
+    return stream;
+}
 
 describe("mergeStreams", () => {
     it("can merge streams", (done) => {
@@ -48,5 +57,70 @@ describe("mergeStreams", () => {
 
         deepStrictEqual(Buffer.concat(chunks).toString().length, 6);
         ok(chunks.length <= 2, `${chunks.length} chunks for 6 bytes`);
+    });
+
+    it("should wait for every stream to end", async () => {
+        const result: string[] = [];
+
+        await oleoduc(
+            mergeStreams(streamArray(["a"]), later(["b"], 20)),
+            writeData((data: string) => {
+                result.push(data);
+            }),
+        );
+
+        deepStrictEqual(result, ["a", "b"]);
+    });
+
+    it("can merge streams given as functions", async () => {
+        const result: string[] = [];
+        const lazy = (async () => streamArray(["b"])) as unknown as NodeJS.ReadableStream;
+
+        await oleoduc(
+            mergeStreams(streamArray(["a"]), lazy),
+            writeData((data: string) => {
+                result.push(data);
+            }),
+        );
+
+        deepStrictEqual(result.sort(), ["a", "b"]);
+    });
+
+    it("should propagate the error of a merged stream", async () => {
+        const failing = new Readable({
+            objectMode: true,
+            read() {
+                this.destroy(new Error("boom"));
+            },
+        });
+
+        try {
+            await oleoduc(
+                mergeStreams(streamArray(["a"]), failing),
+                writeData(() => {}),
+            );
+            fail();
+        } catch (e) {
+            assertErrorMessage(e, "boom");
+        }
+    });
+
+    it("should not warn about too many listeners when merging many streams", async () => {
+        const warnings: string[] = [];
+        const onWarning = (warning: Error) => warnings.push(warning.name);
+        process.on("warning", onWarning);
+
+        try {
+            const streams = Array.from({length: 20}, (value, index) => streamArray([index]));
+            await oleoduc(
+                mergeStreams(...streams),
+                writeData(() => {}),
+            );
+            await delay(() => {}, 10);
+        } finally {
+            process.removeListener("warning", onWarning);
+        }
+
+        deepStrictEqual(warnings, []);
     });
 });

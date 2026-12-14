@@ -36,6 +36,8 @@ To run a single test file: `npx mocha test/transformData-test.ts`.
 
 Mutation testing changes the source one small edit at a time and checks that a test fails each time: a surviving mutant is either a missing test or an edit with no visible effect. The whole of `src/` takes about 5 minutes; to check only the files of a change: `npm run mutation -- --mutate src/writeData.ts,src/groupData.ts`.
 
+Every surviving mutant is either killed by a new test or marked with a `// Stryker disable next-line <Mutator>: <reason>` comment saying why the change has no visible effect (an option replaced by another, a Node version Stryker does not run…). A change to `src/` must not leave an unexplained survivor.
+
 `npm run release` (`.tools/release.sh`) publishes to npm, pushes a git tag and a version bump commit to `master`. Never run it without an explicit request.
 
 ## Constraints and conventions

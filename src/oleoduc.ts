@@ -11,6 +11,7 @@ export function oleoduc(
 ): Promise<void> {
     const {params: streams, options} = parseArgs<AnyStream, OleoducOptions>(args);
 
+    // Stryker disable next-line ConditionalExpression,BlockStatement: wrapStreams throws the same error
     if (streams.length === 0) {
         throw new Error("You must provide at least one stream");
     }
@@ -20,7 +21,9 @@ export function oleoduc(
 
     return new Promise((resolve, reject) => {
         wrapper.on("error", (e) => reject(e));
+        // Stryker disable all: recent Node versions emit both events, Node 12 and previous only finish
         last.on("finish", resolve); // Needed by nodejs 12 and previous
         last.on("close", resolve);
+        // Stryker restore all
     });
 }

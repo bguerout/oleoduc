@@ -27,9 +27,11 @@ export function mergeStreams(
         stream.pipe(passThrough, {end: false});
     }
 
+    // Stryker disable all: the native iterator of the Node versions Stryker runs on behaves the same in every test
     if (last.readable) {
         decorateWithAsyncIterator(passThrough);
     }
+    // Stryker restore all
 
     return passThrough;
 }

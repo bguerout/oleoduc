@@ -1,4 +1,5 @@
 import {deepStrictEqual, fail} from "assert";
+import {Stream} from "stream";
 import {assertErrorMessage, createStream, delay} from "./testUtils.ts";
 import {pipeStreams, oleoduc, transformData, writeData} from "../src/index.ts";
 
@@ -117,5 +118,22 @@ describe("oleoduc", () => {
         } catch (e) {
             assertErrorMessage(e, "You must provide at least one stream");
         }
+    });
+
+    it("can read a stream of the old API", async () => {
+        const legacy = new Stream();
+        const result: string[] = [];
+        const done = oleoduc(
+            legacy as unknown as NodeJS.ReadableStream,
+            writeData((data: string) => {
+                result.push(data);
+            }),
+        );
+
+        legacy.emit("data", "a");
+        legacy.emit("end");
+        await done;
+
+        deepStrictEqual(result, ["a"]);
     });
 });

@@ -21,6 +21,8 @@ class TransformStream<TInput, TOutput extends NodeJS.ReadableStream> extends Tra
                 stream.on("data", (data) => {
                     this._current = stream;
                     const backpressure = !this.push(data);
+                    // Pausing after every chunk only slows the flow down
+                    // Stryker disable next-line ConditionalExpression: see above
                     if (backpressure) {
                         stream.pause();
                     }
@@ -38,6 +40,8 @@ class TransformStream<TInput, TOutput extends NodeJS.ReadableStream> extends Tra
             //Ensure every chunks has been consumed from the previous transform
             this._current.resume();
         }
+        // The returned stream is paused while the buffer is full, Transform never waits for _read
+        // Stryker disable next-line CallExpression: see above
         super._read(size);
     }
 }
