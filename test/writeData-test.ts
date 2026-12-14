@@ -1,8 +1,73 @@
 import {deepStrictEqual, fail, strictEqual} from "assert";
-import {createStream} from "./testUtils.ts";
-import {writeData} from "../src/index.ts";
+import {createStream, streamArray} from "./testUtils.ts";
+import {oleoduc, writeData} from "../src/index.ts";
 
 describe("writeData", () => {
+    it("should not wait for a slow write to start the next ones when parallel", async () => {
+        const events: string[] = [];
+        let releaseFirst = () => {};
+        const firstReleased = new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+            setTimeout(resolve, 200); // avoids a deadlock when writes are blocked by the first one
+        });
+
+        await oleoduc(
+            streamArray([0, 1, 2, 3]),
+            writeData(
+                async (data: number) => {
+                    events.push(`start-${data}`);
+                    if (data === 0) {
+                        await firstReleased;
+                    } else if (data === 3) {
+                        releaseFirst();
+                    }
+                    events.push(`end-${data}`);
+                },
+                {parallel: 2},
+            ),
+        );
+
+        deepStrictEqual(events.indexOf("start-3") < events.indexOf("end-0"), true, events.join(","));
+    });
+
+    it("should never run more writes than parallel at the same time", async () => {
+        let running = 0;
+        let maxRunning = 0;
+
+        await oleoduc(
+            streamArray(Array.from({length: 50}, (_, i) => i)),
+            writeData(
+                async (data: number) => {
+                    running++;
+                    maxRunning = Math.max(maxRunning, running);
+                    await new Promise((resolve) => setTimeout(resolve, data % 7 === 0 ? 20 : 1));
+                    running--;
+                },
+                {parallel: 5},
+            ),
+        );
+
+        strictEqual(maxRunning, 5);
+        strictEqual(running, 0);
+    });
+
+    it("should finish only once every write is done", async () => {
+        const done: number[] = [];
+
+        await oleoduc(
+            streamArray([30, 1, 10]),
+            writeData(
+                async (ms: number) => {
+                    await new Promise((resolve) => setTimeout(resolve, ms));
+                    done.push(ms);
+                },
+                {parallel: 3},
+            ),
+        );
+
+        deepStrictEqual(done, [1, 10, 30]);
+    });
+
     it("should writeData", (done) => {
         const source = createStream();
         source.push("andré");
