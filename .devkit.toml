@@ -1,0 +1,32 @@
+# Project configuration for the devkit Claude Code plugin (review advisors).
+# The agents live in .claude/agents/. Without the plugin, this file is inert.
+
+[project]
+name = "oleoduc"
+remote = "bguerout/oleoduc"
+
+[[advisors]]
+key = "streams"
+agent = "oleoduc-streams-advisor"
+code = "STREAM"
+label = "Stream behaviour"
+# Opus: the defects sought (lost line, ignored backpressure) are invisible in the output.
+model = "opus"
+paths = ["src/**"]
+
+[[advisors]]
+key = "compat"
+agent = "oleoduc-compat-advisor"
+code = "COMPAT"
+label = "Compatibility and public API"
+model = "sonnet"
+paths = ["src/**", "package.json", "tsconfig*.json", ".tools/build.sh", "README.md"]
+
+[[advisors]]
+key = "tests"
+agent = "oleoduc-tests-advisor"
+code = "TEST"
+label = "Missing tests"
+model = "sonnet"
+paths = ["src/**"]
+when = "a src/ file whose behaviour changes without a test under test/ created or modified in the same diff that would fail without the change"
