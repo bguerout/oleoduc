@@ -103,7 +103,8 @@ Allows data to be accumulated before piping them to the next step. It can be use
 #### Parameters
 
 - `callback`: a function with signature `function(acc, data, flush)` that must return the accumulated data (can be a
-  promise). Call `flush` to push the data accumulated yet;
+  promise). Call `flush` to push the data accumulated yet. `flush` returns a promise resolved when the next step is ready
+  for more data: await it to honor backpressure when flushing many times for a single chunk;
 - `options`:
     - `accumulator`: Initial value of the accumulator (default: undefined)
     - `*`: The rest of the options is passed

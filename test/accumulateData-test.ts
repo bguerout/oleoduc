@@ -1,6 +1,7 @@
-import {deepStrictEqual, strictEqual, fail} from "assert";
-import {accumulateData, writeData} from "../src/index.ts";
-import {createStream} from "./testUtils.ts";
+import {deepStrictEqual, strictEqual, fail, ok} from "assert";
+import {Transform} from "stream";
+import {accumulateData, oleoduc, writeData} from "../src/index.ts";
+import {createStream, delay} from "./testUtils.ts";
 
 describe("accumulateData", () => {
     it("can accumulateData by grouping them (flush)", (done) => {
@@ -176,5 +177,100 @@ describe("accumulateData", () => {
         });
 
         source.pipe(accumulator).pipe(writeData(() => fail()));
+    });
+
+    it("should honor backpressure when flushing several times for one chunk", async () => {
+        const result: string[] = [];
+        let maxBuffered = 0;
+        const source = createStream();
+        source.push("chunk");
+        source.push(null);
+
+        const accumulator = accumulateData(async (acc, data: string, flush) => {
+            for (let i = 0; i < 100; i++) {
+                await flush(`${data}-${i}`);
+            }
+            return acc;
+        }) as Transform;
+
+        await oleoduc(
+            source,
+            accumulator,
+            writeData(async (data: string) => {
+                maxBuffered = Math.max(maxBuffered, accumulator.readableLength);
+                await delay(() => result.push(data), 1);
+            }),
+        );
+
+        strictEqual(result.length, 100);
+        ok(
+            maxBuffered <= accumulator.readableHighWaterMark,
+            `${maxBuffered} chunks buffered, highWaterMark is ${accumulator.readableHighWaterMark}`,
+        );
+    });
+
+    it("should push every flushed data when flush is not awaited", async () => {
+        const result: number[] = [];
+        const source = createStream();
+        source.push("chunk");
+        source.push(null);
+
+        await oleoduc(
+            source,
+            accumulateData((acc, data: string, flush) => {
+                for (let i = 0; i < 100; i++) {
+                    flush(i);
+                }
+                return acc;
+            }),
+            writeData(async (data: number) => {
+                await delay(() => result.push(data), 1);
+            }),
+        );
+
+        deepStrictEqual(
+            result,
+            Array.from({length: 100}, (v, i) => i),
+        );
+    });
+
+    it("should resolve every flush awaited at the same time", async () => {
+        const result: number[] = [];
+        const source = createStream();
+        source.push("chunk");
+        source.push(null);
+
+        await oleoduc(
+            source,
+            accumulateData(async (acc, data: string, flush) => {
+                await Promise.all(Array.from({length: 100}, (v, i) => flush(i)));
+                return acc;
+            }),
+            writeData(async (data: number) => {
+                await delay(() => result.push(data), 1);
+            }),
+        );
+
+        deepStrictEqual(
+            result,
+            Array.from({length: 100}, (v, i) => i),
+        );
+    });
+
+    it("should not leave flush pending when stream is destroyed", async () => {
+        let finished = false;
+        const accumulator = accumulateData(async (acc, data: string, flush) => {
+            for (let i = 0; i < 100; i++) {
+                await flush(i);
+            }
+            finished = true;
+            return acc;
+        });
+
+        accumulator.write("chunk"); // Nobody reads: the readable buffer fills up
+        await delay(() => (accumulator as Transform).destroy(), 10);
+        await delay(() => null, 10);
+
+        ok(finished, "accumulate callback is still waiting for flush");
     });
 });
