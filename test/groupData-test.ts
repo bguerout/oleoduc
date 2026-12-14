@@ -1,5 +1,5 @@
 import {deepStrictEqual} from "assert";
-import {Writable} from "stream";
+import {Readable} from "stream";
 import {createStream, streamArray} from "./testUtils.ts";
 import {groupData, oleoduc, writeData} from "../src/index.ts";
 
@@ -47,26 +47,42 @@ describe("groupData", () => {
     });
 
     it("should not copy the group for each item", async () => {
-        // A group rebuilt for each item costs size² / 2 copies: 450 million here
-        const size = 30000;
-        const groups: number[][] = [];
-        const start = Date.now();
-
-        await oleoduc(
-            streamArray(Array.from({length: size}, (_, i) => i)),
-            groupData({size}),
-            new Writable({
+        // A group rebuilt for each item costs size² / 2 copies. The time of one big group is compared to the
+        // time of small groups on the same items, so that the test does not depend on the speed of the machine
+        const count = 30000;
+        const timeToGroup = async (size: number) => {
+            let index = 0;
+            const source = new Readable({
                 objectMode: true,
-                write(group, _encoding, callback) {
-                    groups.push(group);
-                    callback();
+                read() {
+                    this.push(index < count ? index++ : null);
                 },
-            }),
-        );
+            });
+            const sizes: number[] = [];
+            const start = Date.now();
+            await oleoduc(
+                source,
+                groupData({size}),
+                writeData((group: number[]) => {
+                    sizes.push(group.length);
+                }),
+            );
+            deepStrictEqual(
+                sizes.reduce((acc, length) => acc + length, 0),
+                count,
+            );
+            return Math.max(Date.now() - start, 1);
+        };
 
-        deepStrictEqual(groups.length, 1);
-        deepStrictEqual(groups[0].length, size);
-        deepStrictEqual(Date.now() - start < 200, true, `took ${Date.now() - start} ms`);
+        await timeToGroup(10); // warm up
+        const smallGroups = await timeToGroup(10);
+        const oneGroup = await timeToGroup(count);
+
+        deepStrictEqual(
+            oneGroup / smallGroups < 5,
+            true,
+            `${oneGroup} ms for one group, ${smallGroups} ms for groups of 10`,
+        );
     });
 
     it("should push new arrays for each group", async () => {
