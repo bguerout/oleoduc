@@ -29,9 +29,12 @@ npm run lint        # eslint on src/ and test/ (with prettier)
 npm run build       # .tools/build.sh: dist/esm, dist/cjs and build/ (tests compiled to CJS for older Node versions)
 npm run coverage    # nyc, report in .coverage/
 npm run hooks       # installs a pre-commit hook that runs test, lint and build
+npm run mutation    # Stryker mutation testing (Node >= 22), report in .mutation/index.html
 ```
 
 To run a single test file: `npx mocha test/transformData-test.ts`.
+
+Mutation testing changes the source one small edit at a time and checks that a test fails each time: a surviving mutant is either a missing test or an edit with no visible effect. The whole of `src/` takes about 5 minutes; to check only the files of a change: `npm run mutation -- --mutate src/writeData.ts,src/groupData.ts`.
 
 `npm run release` (`.tools/release.sh`) publishes to npm, pushes a git tag and a version bump commit to `master`. Never run it without an explicit request.
 
