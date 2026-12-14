@@ -33,7 +33,7 @@ class TransformStream<TInput, TOutput extends NodeJS.ReadableStream> extends Tra
             .catch(cb);
     }
 
-    async _read(size: number) {
+    _read(size: number) {
         if (this._current) {
             //Ensure every chunks has been consumed from the previous transform
             this._current.resume();
