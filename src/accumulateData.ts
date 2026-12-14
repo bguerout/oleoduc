@@ -5,7 +5,7 @@ export type AccumulateDataCallback<TInput, TOutput, TAcc> = (
     acc: TAcc,
     data: TInput,
     flush: (data: TOutput) => void,
-) => TAcc;
+) => Promise<TAcc> | TAcc;
 
 export function accumulateData<TInput, TOutput, TAcc = TInput>(
     accumulate: AccumulateDataCallback<TInput, TOutput, TAcc>,

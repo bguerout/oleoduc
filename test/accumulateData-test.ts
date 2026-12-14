@@ -143,4 +143,38 @@ describe("accumulateData", () => {
                 done();
             });
     });
+
+    it("can accumulateData with an async callback", (done) => {
+        const result: string[] = [];
+        const source = createStream();
+        source.push("j");
+        source.push("o");
+        source.push("h");
+        source.push("n");
+        source.push(null);
+
+        source
+            .pipe(accumulateData(async (acc: string, data: string) => acc + data, {accumulator: ""}))
+            .pipe(writeData((data: string) => result.push(data)))
+            .on("finish", () => {
+                deepStrictEqual(result, ["john"]);
+                done();
+            });
+    });
+
+    it("should catch async error in accumulateData", (done) => {
+        const source = createStream();
+        source.push("a");
+        source.push(null);
+
+        const accumulator = accumulateData(async (acc: string, data: string) => {
+            throw new Error(`Unable to handle ${data}`);
+        });
+        accumulator.on("error", (e) => {
+            strictEqual(e.message, "Unable to handle a");
+            done();
+        });
+
+        source.pipe(accumulator).pipe(writeData(() => fail()));
+    });
 });
