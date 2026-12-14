@@ -14,6 +14,11 @@ export function groupData<TInput>(options: GroupDataOptions<TInput> = {}): NodeJ
                 return group;
             }
         },
-        {...options, accumulator: []},
+        {
+            ...options,
+            accumulator: [],
+            // Push the last incomplete group, never an empty one
+            finalize: (acc) => (acc.length > 0 ? acc : undefined),
+        },
     );
 }

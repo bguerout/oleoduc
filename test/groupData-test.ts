@@ -44,4 +44,18 @@ describe("groupData", () => {
                 done();
             });
     });
+
+    it("should not push an empty group when source is empty", (done) => {
+        const results: string[][] = [];
+        const source = createStream();
+        source.push(null);
+
+        source
+            .pipe(groupData({size: 2}))
+            .pipe(writeData((group: string[]) => results.push(group)))
+            .on("finish", () => {
+                deepStrictEqual(results, []);
+                done();
+            });
+    });
 });

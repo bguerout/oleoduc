@@ -1,4 +1,9 @@
-import {accumulateData, AccumulateDataCallback, AccumulateDataOptions} from "./accumulateData.ts";
+import {
+    accumulateData,
+    AccumulateDataCallback,
+    AccumulateDataFinalize,
+    AccumulateDataOptions,
+} from "./accumulateData.ts";
 import {pipeStreams, PipeStreamsOptions} from "./pipeStreams.ts";
 import {concatStreams} from "./concatStreams.ts";
 import {filterData} from "./filterData.ts";
@@ -38,6 +43,7 @@ export const compose = pipeStreams;
 //Types
 export {
     AccumulateDataCallback,
+    AccumulateDataFinalize,
     AccumulateDataOptions,
     GroupDataOptions,
     OleoducOptions,

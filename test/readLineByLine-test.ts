@@ -87,4 +87,55 @@ describe("readLineByLine", () => {
         deepStrictEqual(array[0], "line-0");
         deepStrictEqual(array[array.length - 1], "line-249");
     });
+
+    it("can handle content without carriage return on the last line (same chunk)", async () => {
+        const result: string[] = [];
+        const source = createStream();
+        source.push("ab\nhi");
+        source.push(null);
+
+        await oleoduc(
+            source,
+            readLineByLine(),
+            writeData((data: string) => {
+                result.push(data);
+            }),
+        );
+
+        deepStrictEqual(result, ["ab", "hi"]);
+    });
+
+    it("should not emit any line when source is empty", async () => {
+        const result: string[] = [];
+        const source = createStream();
+        source.push(null);
+
+        await oleoduc(
+            source,
+            readLineByLine(),
+            writeData((data: string) => {
+                result.push(data);
+            }),
+        );
+
+        deepStrictEqual(result, []);
+    });
+
+    it("should not emit an empty line when an empty chunk is written last", async () => {
+        const result: string[] = [];
+        const stream = readLineByLine();
+        const done = oleoduc(
+            stream,
+            writeData((data: string) => {
+                result.push(data);
+            }),
+        );
+
+        stream.write("ab\n");
+        stream.write("");
+        stream.end();
+        await done;
+
+        deepStrictEqual(result, ["ab"]);
+    });
 });
