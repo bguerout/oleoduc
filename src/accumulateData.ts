@@ -23,6 +23,7 @@ class AccumulateData<TInput, TOutput, TAcc> extends Transform {
 
     async _transform(chunk: TInput, encoding: BufferEncoding, callback: TransformCallback) {
         try {
+            this.lastFlushed = undefined; // Only data flushed by the last chunk can make the remainder redundant
             this.acc = await this.accumulate(this.acc, chunk, (data: TOutput) => this.flushData(data));
             callback();
         } catch (e) {
@@ -43,7 +44,7 @@ class AccumulateData<TInput, TOutput, TAcc> extends Transform {
     }
 
     _flush(callback: TransformCallback) {
-        // Push what remains, unless it is empty or has already been flushed as is
+        // Push what remains, unless it is empty or has just been flushed as is by the last chunk
         if (!isEmpty(this.acc) && this.acc !== this.lastFlushed) {
             this.push(this.acc);
         }
@@ -74,7 +75,20 @@ export function accumulateData<TInput, TOutput, TAcc = TInput>(
     const {accumulator, ...rest} = options;
     const acc = (accumulator === undefined ? null : accumulator) as TAcc;
 
-    return new AccumulateData(accumulate, acc, {objectMode: true, ...rest});
+    return new AccumulateData(accumulate, acc, {objectMode: true, ...withoutStreamMethods(rest)});
+}
+
+const STREAM_METHODS = ["transform", "flush", "read", "write", "writev", "final", "destroy", "construct"];
+
+// Stream methods given as options would replace the ones of AccumulateData
+function withoutStreamMethods(options: TransformOptions): TransformOptions {
+    const safeOptions: Record<string, unknown> = {};
+    for (const key of Object.keys(options)) {
+        if (STREAM_METHODS.indexOf(key) === -1) {
+            safeOptions[key] = (options as Record<string, unknown>)[key];
+        }
+    }
+    return safeOptions;
 }
 
 function isEmpty(value: unknown): boolean {

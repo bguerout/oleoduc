@@ -104,7 +104,9 @@ Allows data to be accumulated before piping them to the next step. It can be use
 
 - `callback`: a function with signature `function(acc, data, flush)` that must return the accumulated data (can be a
   promise). Call `flush` to push the data accumulated yet. `flush` returns a promise resolved when the next step is ready
-  for more data: await it to honor backpressure when flushing many times for a single chunk;
+  for more data: await it to honor backpressure when flushing many times for a single chunk. At the end of the stream,
+  the remaining accumulator is pushed unless it is empty (`null`, `undefined`, `""`, `[]`) or has just been flushed as is
+  by the last chunk;
 - `options`:
     - `accumulator`: Initial value of the accumulator (default: undefined)
     - `*`: The rest of the options is passed

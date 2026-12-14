@@ -1,7 +1,7 @@
 import {deepStrictEqual, strictEqual, fail, ok} from "assert";
 import {Transform} from "stream";
 import {accumulateData, oleoduc, writeData} from "../src/index.ts";
-import {createStream, delay} from "./testUtils.ts";
+import {createStream, delay, streamArray} from "./testUtils.ts";
 
 describe("accumulateData", () => {
     it("can accumulateData by grouping them (flush)", (done) => {
@@ -272,5 +272,72 @@ describe("accumulateData", () => {
         await delay(() => null, 10);
 
         ok(finished, "accumulate callback is still waiting for flush");
+    });
+
+    it("should push remaining accumulator when last chunk did not flush, even if equal to a flushed value", async () => {
+        const result: number[] = [];
+
+        await oleoduc(
+            streamArray([1, 2, 3]),
+            accumulateData(
+                (acc, data: number, flush) => {
+                    if (data === 1) {
+                        flush(5);
+                        return 5;
+                    }
+                    return acc;
+                },
+                {accumulator: 0},
+            ),
+            writeData((data: number) => {
+                result.push(data);
+            }),
+        );
+
+        deepStrictEqual(result, [5, 5]);
+    });
+
+    it("should push remaining segment when equal to a segment flushed on a previous chunk", async () => {
+        const result: string[] = [];
+
+        await oleoduc(
+            streamArray(["x|", "x"]),
+            accumulateData(
+                (acc, data: string, flush) => {
+                    const segments = (acc + data).split("|");
+                    const rest = segments.pop() as string;
+                    segments.forEach((segment) => flush(segment));
+                    return rest;
+                },
+                {accumulator: ""},
+            ),
+            writeData((data: string) => {
+                result.push(data);
+            }),
+        );
+
+        deepStrictEqual(result, ["x", "x"]);
+    });
+
+    it("should ignore stream methods given as options", async () => {
+        const result: unknown[] = [];
+
+        await oleoduc(
+            streamArray([1, 2]),
+            accumulateData(
+                (acc, data: number, flush) => {
+                    flush(data);
+                    return acc;
+                },
+                {
+                    transform: (chunk, encoding, callback) => callback(null, "hijacked"),
+                },
+            ),
+            writeData((data: unknown) => {
+                result.push(data);
+            }),
+        );
+
+        deepStrictEqual(result, [1, 2]);
     });
 });
