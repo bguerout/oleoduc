@@ -120,4 +120,22 @@ describe("readLineByLine", () => {
 
         deepStrictEqual(result, []);
     });
+
+    it("should not emit an empty line when an empty chunk is written last", async () => {
+        const result: string[] = [];
+        const stream = readLineByLine();
+        const done = oleoduc(
+            stream,
+            writeData((data: string) => {
+                result.push(data);
+            }),
+        );
+
+        stream.write("ab\n");
+        stream.write("");
+        stream.end();
+        await done;
+
+        deepStrictEqual(result, ["ab"]);
+    });
 });

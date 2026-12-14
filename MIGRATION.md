@@ -40,3 +40,4 @@ function groupDataLegacy({ size = 1 } = {}) {
 |---|---|
 | The last line without a line break is pushed even when it comes in the same chunk as a line break (`"ab\nhi"` gave `["ab"]`, now `["ab", "hi"]`) | Remove any workaround that read the last line separately. |
 | No empty line `""` is pushed on an empty source | Remove the code that ignored this empty line. |
+| No empty line `""` is pushed when an empty chunk is written last directly into the stream (`write("ab\n"); write("")` gave `["ab", ""]`, now `["ab"]`; unchanged through a pipe, which drops empty chunks) | Remove the code that ignored this empty line. |
