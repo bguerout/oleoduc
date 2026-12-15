@@ -1,5 +1,4 @@
 import {PassThrough, Readable, Transform, StreamOptions} from "stream";
-import {decorateWithAsyncIterator} from "./utils/decorateWithAsyncIterator.ts";
 import {parseArgs} from "./utils/parseArgs.ts";
 
 export function mergeStreams(
@@ -8,7 +7,6 @@ export function mergeStreams(
         | [...streams: NodeJS.ReadableStream[], options: StreamOptions<Transform>]
 ): NodeJS.ReadableStream {
     const {params: streams, options} = parseArgs(args);
-    const last = streams[streams.length - 1];
     const held: Readable[] = [];
     const passThrough = new PassThrough({
         ...options,
@@ -47,10 +45,6 @@ export function mergeStreams(
         });
 
         stream.pipe(passThrough, {end: false});
-    }
-
-    if (last && last.readable) {
-        decorateWithAsyncIterator(passThrough);
     }
 
     return passThrough;

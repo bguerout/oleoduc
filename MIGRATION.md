@@ -61,6 +61,13 @@ A chain whose first stream is writable, such as `pipeStreams(new PassThrough(), 
 |---|---|
 | Destroying the stream destroys the streams it holds: those it merges, the current one and those not consumed yet for `concatStreams`, the one returned by the callback for `transformStream`. A stream a function resolves with once the stream is destroyed is destroyed too, and the errors of the streams it held are no longer emitted. They were left open | Nothing, unless you read one of these streams after destroying the one that holds it. |
 
+## Iterating with `for await`
+
+| Change | What to do |
+|---|---|
+| Leaving the loop before the end (`break`, `return`, an error) destroys the whole chain of a `pipeStreams`, its source included (a database cursor, a file), not only the stream iterated. This replaces the 0.10 entry below, where the streams before it were left paused | Nothing. To read the chain again after leaving the loop, keep using an iterable without `return` (see below). |
+| The iterator is the one of Node.js streams (a stream of `transformData` or `filterData` given last still gets the iterator of `Readable`). A stream created with `autoDestroy: false` is destroyed once the loop has reached its end, as the native iterator does; it was left open | Nothing, unless you read or write a stream created with `autoDestroy: false` after iterating over it. |
+
 # Migrating from 0.9.x to 0.10.0
 
 Each change below comes with what to do to keep your code working.
