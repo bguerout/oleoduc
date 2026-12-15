@@ -163,4 +163,21 @@ describe("oleoduc", () => {
 
         await oleoduc(source);
     });
+
+    it("should reject when the last stream of a chain starting with a writable fails", async () => {
+        const first = new PassThrough({objectMode: true});
+        const last = transformData(() => {
+            throw new Error("boom");
+        });
+        const done = oleoduc(first, last);
+        last.resume();
+        first.end("a");
+
+        try {
+            await done;
+            fail();
+        } catch (e) {
+            assertErrorMessage(e, "boom");
+        }
+    });
 });

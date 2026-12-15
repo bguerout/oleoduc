@@ -1,5 +1,6 @@
 import {Readable, Writable} from "stream";
 import {AnyStream} from "../types.ts";
+import {Duplexer} from "./Duplexer.ts";
 
 export function pipeStreamsTogether(streams: AnyStream[], wrapper: AnyStream) {
     for (const [i, stream] of streams.entries()) {
@@ -12,7 +13,7 @@ export function pipeStreamsTogether(streams: AnyStream[], wrapper: AnyStream) {
         }
 
         if (stream !== wrapper) {
-            stream.on("error", (err) => wrapper.emit("error", err));
+            stream.on("error", (err) => (wrapper instanceof Duplexer ? wrapper.fail(err) : wrapper.emit("error", err)));
         }
     }
 }

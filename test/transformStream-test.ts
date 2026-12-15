@@ -132,8 +132,8 @@ describe("transformStream", () => {
     });
 
     it("should reject when resuming a returned stream throws", async function () {
-        if (parseInt(process.versions.node) < 14) {
-            this.skip(); // Node 13 and previous do not catch an error thrown in _read
+        if (parseInt(process.versions.node) < 17) {
+            this.skip(); // Node 16 and previous do not catch an error thrown in _read
         }
         const returned = new Readable({objectMode: true, read() {}});
         returned.push("x");

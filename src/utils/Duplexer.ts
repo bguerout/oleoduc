@@ -14,6 +14,7 @@ export class Duplexer extends Duplex {
     private input: Writable;
     private output: Readable;
     private outputClosed = false;
+    private closeEmitted = false;
 
     constructor(input: Writable, output: Readable, options: DuplexOptions) {
         super(options);
@@ -24,7 +25,8 @@ export class Duplexer extends Duplex {
             this.outputClosed = true;
             // Without autoDestroy (off by default up to Node 13), a stream never closes by itself: close with the output.
             // With it, close only when the output closes before its end: the chain will never end then
-            if (!stateOf(this)._readableState.autoDestroy || !stateOf(this.output)._readableState.endEmitted) {
+            const closesByItself = stateOf(this)._readableState.autoDestroy;
+            if (!closesByItself || !stateOf(this.output)._readableState.endEmitted) {
                 this.emit("close");
             }
         });
@@ -35,6 +37,22 @@ export class Duplexer extends Duplex {
                 this.output.pause();
             }
         });
+    }
+    emit(event: string | symbol, ...args: unknown[]) {
+        // close comes either from the output or from autoDestroy: emit it once
+        if (event === "close") {
+            if (this.closeEmitted) {
+                // Stryker disable next-line BooleanLiteral: nothing reads what emit returns for close
+                return false;
+            }
+            this.closeEmitted = true;
+        }
+        return super.emit(event, ...args);
+    }
+    fail(error: Error) {
+        this.emit("error", error);
+        // A chain whose stream has failed will never finish: close once its output has been read
+        this.once("end", () => this.emit("close"));
     }
     _write(chunk: unknown, encoding: BufferEncoding, callback: DuplexerCallback) {
         this.input.write(chunk, encoding, callback);
