@@ -26,7 +26,7 @@ Typical use cases: reading a file line by line and inserting each document into 
 ```sh
 npm test            # mocha on test/ via tsx (tests import src/*.ts directly)
 npm run lint        # eslint on src/ and test/ (with prettier)
-npm run build       # .tools/build.sh: dist/esm, dist/cjs and build/ (tests compiled to CJS for older Node versions)
+npm run build       # .tools/build.sh: dist/esm, dist/cjs, then type-checks src/ and test/ (tsconfig.test.json)
 npm run coverage    # nyc, report in .coverage/
 npm run hooks       # installs a pre-commit hook that runs test, lint and build
 npm run mutation    # Stryker mutation testing (Node >= 22), report in .mutation/index.html
@@ -45,7 +45,7 @@ Every surviving mutant is either killed by a new test or marked with a `// Stryk
 
 ## Constraints and conventions
 
-- **Node >= 10 compatibility.** CI runs the compiled tests (`build/`) on Node 10 through 20. The CJS build targets `es2015`. Do not use any Node API or syntax missing from Node 10: otherwise the build and the legacy CI break.
+- **Node >= 20 compatibility.** CI runs the tests, the build and `check-package.sh` on Node 20, 22, 24 and 26. The CJS build targets `es2022`. Do not use any Node API missing from Node 20: `tsc` does not downlevel runtime APIs.
 - **Dual ESM and CJS publishing.** The `exports` field of `package.json` points to `dist/esm` and `dist/cjs`, with their `.d.ts` files.
 - **Relative imports with the `.ts` extension** (`import {x} from "./x.ts"`). `rewriteRelativeImportExtensions` rewrites them at build time.
 - TypeScript `strict`, and `any` is forbidden (`@typescript-eslint/no-explicit-any: error`).
@@ -56,4 +56,4 @@ Every surviving mutant is either killed by a new test or marked with a `// Stryk
   - helpers in `test/testUtils.ts` (`createStream`, `streamArray`, `delay`, `createSlowStream`, `assertErrorMessage`);
   - `it.only` is forbidden by the linter.
 - **Adding a public function**: create `src/<function>.ts`, export it with its types from `src/index.ts`, add `test/<function>-test.ts`, add its name to `EXPECTED_EXPORTS` in `.tools/package-smoke/check.cjs`, then document the function in `README.md` (API section table of contents and a dedicated section).
-- `dist/`, `build/` and `.coverage/` are generated and ignored by git: do not edit them.
+- `dist/` and `.coverage/` are generated and ignored by git: do not edit them.

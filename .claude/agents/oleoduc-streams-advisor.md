@@ -14,7 +14,7 @@ These defects are silent: tests stay green and the output just misses a line, ke
 1. **End of stream.** In `flush` / `_flush` / `_final`: is what remains pushed exactly once? Walk through an empty source, a single chunk, a last chunk that already emitted, a last chunk that leaves a remainder. Example of the class: `accumulateData` dropped the remaining accumulator when the last chunk had flushed, which made `readLineByLine` lose the last line of `"ab\nhi"`.
 2. **Backpressure.** A `push()` whose `false` return is ignored when several pushes happen for one input chunk; a `write()` return ignored; a paused source never resumed. The in-house patterns that honour it: `src/flattenArray.ts` (resume in `_read`), `src/transformStream.ts` (pause/resume the sub-stream), `src/utils/Duplexer.ts`.
 3. **Error propagation.** A synchronous throw and an async rejection in a user callback must both reach `callback(err)` or an `error` event, and then the promise of `oleoduc()` or the stream returned by `pipeStreams()` (`src/utils/pipeStreamsTogether.ts`). Look for swallowed errors, a `try` that misses the `await`, an error emitted on a stream nobody listens to.
-4. **Callback discipline.** A transform/write callback called exactly once per chunk: never twice, never zero times on some branch. No promise that can stay pending forever (e.g. awaiting a resume after the stream is destroyed). `oleoduc()` resolves on `finish` and `close` for old Node versions: keep both.
+4. **Callback discipline.** A transform/write callback called exactly once per chunk: never twice, never zero times on some branch. No promise that can stay pending forever (e.g. awaiting a resume after the stream is destroyed). `oleoduc()` resolves on `finish` and `close`: keep both (a writable created with `emitClose: false` never emits `close`).
 5. **Options and modes.** `objectMode: true` default (`src/utils/parseArgs.ts`) lost or overridden; `readableObjectMode` / `writableObjectMode` (used by `readLineByLine`) broken by an options merge; the "last argument is options" rule changed.
 6. **Ordering and parallelism.** With `parallel > 1` (`parallel-transform`, `writeData`), output order and completion before `finish` are preserved.
 
@@ -25,7 +25,7 @@ For each changed function in `src/`: read the base version (`git show <base>:<pa
 ## What you do NOT report
 
 - Missing or weak tests → the `tests` advisor.
-- Node 10 compatibility, ESM/CJS output, exports, README, versioning → the `compat` advisor.
+- Node 20 compatibility, ESM/CJS output, exports, README, versioning → the `compat` advisor.
 - Style, naming, formatting (eslint and prettier cover it).
 
 ## Inputs

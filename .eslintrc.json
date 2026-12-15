@@ -36,7 +36,7 @@
     "node/no-unsupported-features/es-syntax": [
       "error",
       {
-        "version": ">=13.0.0",
+        "version": ">=20.0.0",
         "ignores": ["modules"]
       }
     ],
