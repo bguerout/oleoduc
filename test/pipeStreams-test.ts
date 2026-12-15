@@ -2,6 +2,7 @@ import {deepStrictEqual, fail, notStrictEqual, ok, strictEqual, throws} from "as
 import {PassThrough, Stream, Transform, Writable} from "stream";
 import {createSlowStream, createStream, delay, streamArray} from "./testUtils.ts";
 import {isReadableStream} from "../src/utils/isReadableStream.ts";
+import {finishesOnceEnded} from "../src/utils/wrapStreams.ts";
 import {oleoduc, pipeStreams, flattenArray, transformData, writeData, accumulateData} from "../src/index.ts";
 
 describe("pipeStreams", () => {
@@ -297,6 +298,80 @@ describe("pipeStreams", () => {
         await delay(() => {}, 20);
 
         strictEqual(closes, 1);
+    });
+
+    function failOnB() {
+        return new Transform({
+            objectMode: true,
+            transform: (chunk: string, encoding, callback) =>
+                chunk === "b" ? callback(new Error("boom")) : callback(null, chunk),
+        });
+    }
+
+    it("should emit a single error when its first stream fails and its last one is only writable", async () => {
+        const chain = pipeStreams(
+            failOnB(),
+            writeData(() => {}),
+        );
+        let errors = 0;
+        chain.on("error", () => errors++);
+
+        ["a", "b", "c"].forEach((data) => chain.write(data));
+        chain.end();
+        await delay(() => {}, 50);
+
+        strictEqual(errors, 1);
+    });
+
+    it("should emit a single error when its first stream fails and its last one is readable", async () => {
+        const chain = pipeStreams(failOnB(), new PassThrough({objectMode: true}));
+        let errors = 0;
+        chain.on("error", () => errors++);
+
+        chain.resume();
+        ["a", "b", "c"].forEach((data) => chain.write(data));
+        chain.end();
+        await delay(() => {}, 50);
+
+        strictEqual(errors, 1);
+    });
+
+    it("should close when its first stream fails and its last one is only writable", async () => {
+        const chain = pipeStreams(
+            transformData((data: string) => {
+                if (data === "b") {
+                    throw new Error("boom");
+                }
+                return data;
+            }),
+            writeData(() => {}),
+        );
+        const events: string[] = [];
+        chain.on("error", () => events.push("error"));
+        chain.on("close", () => events.push("close"));
+
+        ["a", "b", "c"].forEach((data) => chain.write(data));
+        chain.end();
+        await delay(() => {}, 50);
+
+        deepStrictEqual(events, ["error", "close"]);
+    });
+
+    it("should return the first stream when the last one is a writable of the old API", () => {
+        const first = new PassThrough({objectMode: true});
+        const legacy = new Stream() as unknown as NodeJS.WritableStream & {writable: boolean};
+        legacy.writable = true;
+        legacy.write = () => true;
+        legacy.end = () => legacy;
+
+        strictEqual(pipeStreams(first, legacy), first);
+    });
+
+    it("should not wait for process.stdout or process.stderr to finish: pipe never ends them", () => {
+        deepStrictEqual(
+            [finishesOnceEnded(process.stdout), finishesOnceEnded(process.stderr), finishesOnceEnded(new Writable())],
+            [false, false, true],
+        );
     });
 
     it("should emit the error of its last stream when it is only writable", async () => {

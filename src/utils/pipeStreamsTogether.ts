@@ -1,6 +1,7 @@
 import {Readable, Writable} from "stream";
 import {AnyStream} from "../types.ts";
 import {Duplexer} from "./Duplexer.ts";
+import {WritableChain} from "./WritableChain.ts";
 
 type ReadableState = {_readableState?: {ended: boolean}};
 
@@ -30,7 +31,11 @@ export function pipeStreamsTogether(streams: AnyStream[], wrapper: AnyStream) {
         }
 
         if (stream !== wrapper) {
-            stream.on("error", (err) => (wrapper instanceof Duplexer ? wrapper.fail(err) : wrapper.emit("error", err)));
+            stream.on("error", (err) =>
+                wrapper instanceof Duplexer || wrapper instanceof WritableChain
+                    ? wrapper.fail(err)
+                    : wrapper.emit("error", err),
+            );
         }
     }
 }

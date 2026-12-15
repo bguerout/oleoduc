@@ -53,7 +53,8 @@ export class Duplexer extends Duplex {
         this.once("end", () => this.emit("close"));
     }
     _write(chunk: unknown, encoding: BufferEncoding, callback: DuplexerCallback) {
-        this.input.write(chunk, encoding, callback);
+        // The error of the input reaches the chain through fail(): do not emit it a second time
+        this.input.write(chunk, encoding, () => callback());
     }
     _final(callback: DuplexerCallback) {
         // Finished once the data has gone through the whole chain, not only through the input

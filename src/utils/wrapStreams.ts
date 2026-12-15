@@ -5,9 +5,15 @@ import {isReadableStream} from "./isReadableStream.ts";
 import {isWritableStream} from "./isWriteableStream.ts";
 import {AnyStream} from "../types.ts";
 
-// A stream of the old API can be readable without read(): it cannot be the output of a chain
-function isLegacyReadable(stream: AnyStream) {
-    return (stream as {readable?: unknown}).readable === true;
+// The chain can finish with its last stream only if that one emits finish once ended:
+// a stream of the old API does not, and pipe never ends process.stdout or process.stderr
+export function finishesOnceEnded(stream: AnyStream) {
+    const candidate = stream as unknown;
+    return (
+        (stream as {_writableState?: unknown})._writableState !== undefined &&
+        candidate !== process.stdout &&
+        candidate !== process.stderr
+    );
 }
 
 export function wrapStreams(streams: AnyStream[], options: TransformOptions = {}) {
@@ -23,7 +29,7 @@ export function wrapStreams(streams: AnyStream[], options: TransformOptions = {}
         wrapper = first;
     } else if (isWritableStream(first) && isReadableStream(last)) {
         wrapper = new Duplexer(first, last, options);
-    } else if (isWritableStream(first) && !isLegacyReadable(last)) {
+    } else if (isWritableStream(first) && finishesOnceEnded(last)) {
         wrapper = new WritableChain(first as Writable, last as Writable, options);
     } else if (isWritableStream(first)) {
         wrapper = first;

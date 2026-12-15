@@ -437,7 +437,8 @@ every write.
 - `streams`: A list of streams to pipe together
 - `options`:
     - `*`: The rest of the options is passed
-      to [stream.Transform](https://nodejs.org/api/stream.html#stream_class_stream_transform)
+      to [stream.Transform](https://nodejs.org/api/stream.html#stream_class_stream_transform), or
+      to [stream.Writable](https://nodejs.org/api/stream.html#class-streamwritable) when the last stream is only writable
 
 Pipe streams
 

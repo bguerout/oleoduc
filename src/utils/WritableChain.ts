@@ -44,8 +44,14 @@ export class WritableChain extends Writable {
         }
         return super.emit(event, ...args);
     }
+    fail(error: Error) {
+        this.emit("error", error);
+        // A chain whose stream has failed may never finish: close once its last stream has finished or closed
+        finishAfter(this.output, this.outputClosed, () => this.emit("close"));
+    }
     _write(chunk: unknown, encoding: BufferEncoding, callback: DoneCallback) {
-        this.input.write(chunk, encoding, callback);
+        // The error of the input reaches the chain through fail(): do not emit it a second time
+        this.input.write(chunk, encoding, () => callback());
     }
     _final(callback: DoneCallback) {
         finishAfter(this.output, this.outputClosed, () => callback());
