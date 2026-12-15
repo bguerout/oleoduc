@@ -2,7 +2,7 @@ import {Readable, addAbortSignal} from "stream";
 import {finished, pipeline} from "stream/promises";
 import {parseArgs} from "./utils/parseArgs.ts";
 import {AnyStream, PipeableStreams} from "./types.ts";
-import {shieldLast} from "./utils/shieldLast.ts";
+import {prepareStages} from "./utils/prepareStages.ts";
 
 export type OleoducOptions = {signal?: AbortSignal};
 
@@ -35,8 +35,6 @@ export function oleoduc(
         return finished(signal ? addAbortSignal(signal, stream as Readable) : stream);
     }
 
-    stages[stages.length - 1] = shieldLast(stages[stages.length - 1]);
-
     // The typings of pipeline know nothing of the functions it accepts as stages
-    return pipeline(stages as unknown as AnyStream[], {signal});
+    return pipeline(prepareStages(stages) as unknown as AnyStream[], {signal});
 }

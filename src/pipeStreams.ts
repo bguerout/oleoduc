@@ -4,6 +4,8 @@ import {wrapStreams} from "./utils/wrapStreams.ts";
 import {isReadableStream} from "./utils/isReadableStream.ts";
 import {decorateWithAsyncIterator} from "./utils/decorateWithAsyncIterator.ts";
 import {pipeStreamsTogether} from "./utils/pipeStreamsTogether.ts";
+import {isWritableStream} from "./utils/isWriteableStream.ts";
+import {pipeReadableFirst} from "./utils/pipeReadableFirst.ts";
 import {AnyStream, PipeableStreams} from "./types.ts";
 
 export type PipeStreamsOptions = TransformOptions;
@@ -19,6 +21,15 @@ export function pipeStreams<TLast extends NodeJS.ReadWriteStream | NodeJS.Writab
     ...args: PipeableStreams<NodeJS.ReadableStream | NodeJS.ReadWriteStream, TLast, PipeStreamsOptions>
 ): PipeStreamsReturn<TLast> {
     const {params: streams, options} = parseArgs<AnyStream, PipeStreamsOptions>(args);
+
+    const first = streams[0];
+    if (streams.length > 1 && isReadableStream(first) && !isWritableStream(first)) {
+        const last = pipeReadableFirst(streams);
+        if (isReadableStream(last)) {
+            decorateWithAsyncIterator(last);
+        }
+        return last as PipeStreamsReturn<TLast>;
+    }
 
     const {last, wrapper} = wrapStreams(streams, options);
 

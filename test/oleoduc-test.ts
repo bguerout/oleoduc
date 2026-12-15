@@ -2,7 +2,7 @@ import assert, {deepStrictEqual, fail, ok, strictEqual} from "assert";
 import {PassThrough, Readable, Stream, Transform, Writable, pipeline} from "stream";
 import {createServer, get} from "http";
 import {AddressInfo} from "net";
-import {assertErrorMessage, createStream, delay, streamArray} from "./testUtils.ts";
+import {assertErrorMessage, createSlowStream, createStream, delay, streamArray} from "./testUtils.ts";
 import {pipeStreams, oleoduc, transformData, writeData} from "../src/index.ts";
 
 describe("oleoduc", () => {
@@ -154,6 +154,202 @@ describe("oleoduc", () => {
         await done;
 
         deepStrictEqual(result, ["a"]);
+    });
+
+    describe("with streams of the old API", () => {
+        // Streams that only emit events, as the ones of the `through` package or of slow-stream: no state, no finish
+        class LegacyWritable extends Stream {
+            written: unknown[] = [];
+            ended = false;
+            destroyed = false;
+            writable = true;
+            constructor(private readonly closeEvents: string[]) {
+                super();
+            }
+            write(chunk: unknown) {
+                this.written.push(chunk);
+                return true;
+            }
+            end() {
+                this.ended = true;
+                setImmediate(() => this.closeEvents.forEach((event) => this.emit(event)));
+            }
+            destroy() {
+                this.destroyed = true;
+            }
+        }
+
+        it("should pipe a stream of the old API in the middle of the chain", async () => {
+            const written: string[] = [];
+
+            await oleoduc(
+                streamArray(["a", "b", "c"]),
+                createSlowStream({maxWriteInterval: 5}),
+                writeData((data: string) => {
+                    written.push(data);
+                }),
+            );
+
+            deepStrictEqual(written, ["a", "b", "c"]);
+        });
+
+        ["finish", "close"].forEach((event) => {
+            it(`should resolve once a writable of the old API given last emits ${event}`, async () => {
+                const last = new LegacyWritable([event]);
+
+                await oleoduc(streamArray(["a", "b"]), last as unknown as NodeJS.WritableStream);
+
+                deepStrictEqual([last.written, last.ended], [["a", "b"], true]);
+            });
+        });
+
+        it("should wait for the drain of a writable of the old API that is full", async () => {
+            const last = new LegacyWritable(["close"]);
+            let accepted = 0;
+            last.write = (chunk: unknown) => {
+                last.written.push(chunk);
+                accepted++;
+                setImmediate(() => last.emit("drain"));
+                return false;
+            };
+
+            await oleoduc(streamArray(["a", "b", "c"]), last as unknown as NodeJS.WritableStream);
+
+            deepStrictEqual([last.written, accepted], [["a", "b", "c"], 3]);
+        });
+
+        it("should reject when a stream of the old API fails, and destroy the others", async () => {
+            const legacy = new Stream();
+            const last = writeData(() => {}) as Writable;
+
+            const done = oleoduc(legacy as unknown as NodeJS.ReadableStream, last);
+            legacy.emit("error", new Error("boom"));
+
+            await assert.rejects(done, {message: "boom"});
+            strictEqual(last.destroyed, true);
+        });
+
+        it("should destroy a stream of the old API when another stream fails", async () => {
+            const legacy = new LegacyWritable(["close"]);
+
+            await assert.rejects(
+                oleoduc(
+                    streamArray(["a"]),
+                    transformData(() => {
+                        throw new Error("boom");
+                    }),
+                    legacy as unknown as NodeJS.WritableStream,
+                ),
+                {message: "boom"},
+            );
+
+            strictEqual(legacy.destroyed, true);
+        });
+
+        it("should honor the pause of a stream of the old API when the chain is slower", async () => {
+            let paused = false;
+            let pauses = 0;
+            const queue = Array.from({length: 40}, (_, i) => i);
+            const flush = () => {
+                while (!paused && queue.length > 0) {
+                    legacy.emit("data", queue.shift());
+                }
+                if (queue.length === 0) {
+                    legacy.emit("end");
+                }
+            };
+            const legacy = Object.assign(new Stream(), {
+                pause: () => {
+                    paused = true;
+                    pauses++;
+                },
+                resume: () => {
+                    paused = false;
+                    setImmediate(flush);
+                },
+            });
+            const written: number[] = [];
+
+            const done = oleoduc(
+                legacy as unknown as NodeJS.ReadableStream,
+                writeData(async (data: number) => {
+                    await delay(() => {}, 1);
+                    written.push(data);
+                }),
+            );
+            flush();
+            await done;
+
+            // Paused only when the chain is full, not for every chunk
+            deepStrictEqual([written.length, pauses > 0, pauses < 20], [40, true, true]);
+        });
+
+        it("should read a stream of the old API that has no resume, and emits later", async () => {
+            const legacy = new Stream();
+            const written: string[] = [];
+
+            const done = oleoduc(
+                legacy as unknown as NodeJS.ReadableStream,
+                writeData((data: string) => {
+                    written.push(data);
+                }),
+            );
+            await delay(() => {}, 10);
+            legacy.emit("data", "a");
+            legacy.emit("end");
+            await done;
+
+            deepStrictEqual(written, ["a"]);
+        });
+
+        it("should buffer the data of a stream of the old API that cannot be paused", async () => {
+            const legacy = new Stream();
+            const written: number[] = [];
+
+            const done = oleoduc(
+                legacy as unknown as NodeJS.ReadableStream,
+                writeData(async (data: number) => {
+                    await delay(() => {}, 1);
+                    written.push(data);
+                }),
+            );
+            for (let i = 0; i < 40; i++) {
+                legacy.emit("data", i);
+            }
+            legacy.emit("end");
+            await done;
+
+            strictEqual(written.length, 40);
+        });
+
+        it("should reject when a writable of the old API closes before the chain has ended it", async () => {
+            const last = new LegacyWritable([]);
+            last.write = (chunk: unknown) => {
+                last.written.push(chunk);
+                setImmediate(() => last.emit("close"));
+                return true;
+            };
+
+            const source = createStream();
+            source.push("a");
+
+            await assert.rejects(oleoduc(source, last as unknown as NodeJS.WritableStream), {
+                code: "ERR_STREAM_PREMATURE_CLOSE",
+            });
+        });
+
+        it("should reject when a stream of the old API closes before its end", async () => {
+            const legacy = new Stream();
+            const done = oleoduc(
+                legacy as unknown as NodeJS.ReadableStream,
+                writeData(() => {}),
+            );
+
+            legacy.emit("data", "a");
+            legacy.emit("close");
+
+            await assert.rejects(done, {code: "ERR_STREAM_PREMATURE_CLOSE"});
+        });
     });
 
     it("should resolve when the last stream is only readable", async () => {

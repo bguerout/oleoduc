@@ -26,6 +26,23 @@ Each change below comes with what to do to keep your code working.
 | `process.stdout` or `process.stderr` given last is written to, no longer ended: `oleoduc` never resolved with it | Nothing. |
 | New: the `signal` option, and async generator functions as stages | |
 
+## pipeStreams, first stream only readable
+
+A chain whose first stream is only readable, such as `pipeStreams(cursor, transformData(...), res)`. It returns its last stream, as before.
+
+| Change | What to do |
+|---|---|
+| A failing chain destroys every stream, the source included (a file, a database cursor), and its last stream emits `error` then `close`. The last stream used to be left alone. This replaces the 0.10 entry above, where the streams after the one that fails were ended | Do not reuse a stream after a failure. Listen to `error` or `close` on the returned stream. |
+| The returned stream is destroyed, and the source with it, when the consumer destroys it (a `break` out of a `for await`, a client that cuts a download): the source used to be left open | Nothing, unless you read the source again after the loop. |
+| An http response given last is left to the caller when the chain fails before anything is sent: it gets the `error` on the response, where it can answer a 500. Once something is sent, the response is destroyed | In the `error` listener of the response, answer the error if `!res.headersSent`. |
+| A stream of the old API (`through`, slow-stream...) in the chain is read by an adapter: it is destroyed when the chain fails, and the chain fails when it closes before its end | Nothing. |
+
+## oleoduc, streams of the old API
+
+| Change | What to do |
+|---|---|
+| A stream of the old API (that only emits events: `through`, slow-stream...) given to `oleoduc` is destroyed when the chain fails, and the chain fails when it closes before its end | Nothing. |
+
 # Migrating from 0.9.x to 0.10.0
 
 Each change below comes with what to do to keep your code working.
