@@ -32,8 +32,9 @@ echo "Patching package.json to be able to run tests against previous versions of
 cp "${PROJECT_DIR}/package.json" "${BUILD_DIR}"
 npx json -I -f "${BUILD_DIR}/package.json" -e 'this.type="commonjs"'
 npx json -I -f "${BUILD_DIR}/package.json" -e 'this.devDependencies.mocha="9.x"'
-# Stryker needs Node >= 22: it has no use in the tests run on previous versions
+# Stryker needs Node >= 22, attw Node >= 20: they have no use in the tests run on previous versions
 npx json -I -f "${BUILD_DIR}/package.json" -e 'delete this.devDependencies["@stryker-mutator/core"]; delete this.devDependencies["@stryker-mutator/mocha-runner"]'
+npx json -I -f "${BUILD_DIR}/package.json" -e 'delete this.devDependencies["@arethetypeswrong/cli"]; delete this.devDependencies["publint"]'
 npx json -I -f "${BUILD_DIR}/package.json" -e 'this.scripts.test="mocha --recursive --exit test/**/*-test.js"'
 cat >"${BUILD_DIR}/.mocharc.json" <<!EOF
 {}
