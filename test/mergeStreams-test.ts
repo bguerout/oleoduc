@@ -123,4 +123,20 @@ describe("mergeStreams", () => {
 
         deepStrictEqual(warnings, []);
     });
+
+    it("should iterate over the merged stream with the library iterator", () => {
+        const merged = mergeStreams(streamArray(["a"]), streamArray(["b"]));
+
+        ok(Object.prototype.hasOwnProperty.call(merged, Symbol.asyncIterator));
+    });
+
+    it("should keep the native iterator when the last stream is not readable", async () => {
+        const ended = streamArray([]);
+        ended.resume();
+        await new Promise((resolve) => ended.on("end", resolve));
+
+        const merged = mergeStreams(streamArray(["a"]), ended);
+
+        ok(!Object.prototype.hasOwnProperty.call(merged, Symbol.asyncIterator));
+    });
 });

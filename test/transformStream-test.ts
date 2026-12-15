@@ -130,4 +130,50 @@ describe("transformStream", () => {
         deepStrictEqual(count, 100);
         ok(maxBuffered <= stream.readableHighWaterMark, `${maxBuffered} chunks buffered`);
     });
+
+    it("should reject when resuming a returned stream throws", async function () {
+        if (parseInt(process.versions.node) < 14) {
+            this.skip(); // Node 13 and previous do not catch an error thrown in _read
+        }
+        const returned = new Readable({objectMode: true, read() {}});
+        returned.push("x");
+        returned.push("y");
+        returned.push(null);
+        const resume = returned.resume.bind(returned);
+        let calls = 0;
+        returned.resume = () => {
+            calls++;
+            if (calls > 1) {
+                throw new Error("boom");
+            }
+            return resume();
+        };
+
+        try {
+            await oleoduc(
+                streamArray(["a"]),
+                transformStream(() => returned),
+                writeData(async () => {
+                    await delay(() => {}, 5);
+                }),
+            );
+            fail();
+        } catch (e) {
+            assertErrorMessage(e, "boom");
+        }
+    });
+
+    it("should keep transforming when its buffer is full as a returned stream ends", async () => {
+        let count = 0;
+
+        await oleoduc(
+            streamArray([0, 1, 2, 3]),
+            transformStream(() => streamArray(Array.from({length: 17}, (value, index) => index)), {highWaterMark: 1}),
+            writeData(() => {
+                count++;
+            }),
+        );
+
+        deepStrictEqual(count, 68);
+    });
 });

@@ -21,9 +21,9 @@ export function oleoduc(
 
     return new Promise((resolve, reject) => {
         wrapper.on("error", (e) => reject(e));
-        // Stryker disable all: recent Node versions emit both events, Node 12 and previous only finish
-        last.on("finish", resolve); // Needed by nodejs 12 and previous
+        // Node 13 and previous do not close a stream once it has finished: Stryker runs on recent versions only
+        // Stryker disable next-line all: see above
+        last.on("finish", resolve);
         last.on("close", resolve);
-        // Stryker restore all
     });
 }

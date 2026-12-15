@@ -40,8 +40,6 @@ class TransformStream<TInput, TOutput extends NodeJS.ReadableStream> extends Tra
             //Ensure every chunks has been consumed from the previous transform
             this._current.resume();
         }
-        // The returned stream is paused while the buffer is full, Transform never waits for _read
-        // Stryker disable next-line CallExpression: see above
         super._read(size);
     }
 }

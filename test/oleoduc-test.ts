@@ -153,4 +153,14 @@ describe("oleoduc", () => {
 
         deepStrictEqual(result, ["a"]);
     });
+
+    it("should resolve when the last stream is only readable", async function () {
+        if (parseInt(process.versions.node) < 14) {
+            this.skip(); // Node 13 and previous do not close a readable stream once it has ended
+        }
+        const source = streamArray(["a", "b"]);
+        source.resume();
+
+        await oleoduc(source);
+    });
 });

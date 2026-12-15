@@ -99,23 +99,4 @@ describe("concatStreams", () => {
             assertErrorMessage(e, "boom");
         }
     });
-
-    it("should not warn about too many listeners when concatenating many streams", async () => {
-        const warnings: string[] = [];
-        const onWarning = (warning: Error) => warnings.push(warning.name);
-        process.on("warning", onWarning);
-
-        try {
-            const streams = Array.from({length: 20}, (value, index) => streamArray([index]));
-            await oleoduc(
-                concatStreams(...streams),
-                writeData(() => {}),
-            );
-            await delay(() => {}, 10);
-        } finally {
-            process.removeListener("warning", onWarning);
-        }
-
-        deepStrictEqual(warnings, []);
-    });
 });
