@@ -81,7 +81,7 @@
     "prettier": "3.4.2",
     "publint": "0.3.25",
     "slow-stream": "0.0.4",
-    "tsx": "4.19.2",
+    "tsx": "4.23.16",
     "typescript": "5.7.2"
   }
 }
