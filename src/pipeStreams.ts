@@ -11,9 +11,11 @@ export type PipeStreamsOptions = TransformOptions;
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 type PipeStreamsReturn<TLast extends AnyStream> = TLast extends Readable
     ? NodeJS.ReadWriteStream & Readable
-    : NodeJS.ReadWriteStream;
+    : TLast extends NodeJS.ReadableStream
+      ? NodeJS.ReadWriteStream
+      : NodeJS.WritableStream;
 
-export function pipeStreams<TLast extends NodeJS.ReadWriteStream | NodeJS.WritableStream>(
+export function pipeStreams<TLast extends NodeJS.ReadWriteStream | NodeJS.WritableStream = NodeJS.ReadWriteStream>(
     ...args: PipeableStreams<NodeJS.ReadableStream | NodeJS.ReadWriteStream, TLast, PipeStreamsOptions>
 ): PipeStreamsReturn<TLast> {
     const {params: streams, options} = parseArgs<AnyStream, PipeStreamsOptions>(args);

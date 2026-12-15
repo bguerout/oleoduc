@@ -1,5 +1,5 @@
-import {deepStrictEqual, fail} from "assert";
-import {PassThrough, Stream, Transform} from "stream";
+import {deepStrictEqual, fail, strictEqual} from "assert";
+import {PassThrough, Stream, Transform, pipeline} from "stream";
 import {assertErrorMessage, createStream, delay, streamArray} from "./testUtils.ts";
 import {pipeStreams, oleoduc, transformData, writeData} from "../src/index.ts";
 
@@ -179,5 +179,64 @@ describe("oleoduc", () => {
         } catch (e) {
             assertErrorMessage(e, "boom");
         }
+    });
+
+    it("should end the streams after one destroyed on error", async function () {
+        if (parseInt(process.versions.node) < 14) {
+            this.skip(); // Node 13 and previous do not destroy a stream on error
+        }
+        const last = writeData(() => {});
+        let finished = false;
+        last.on("finish", () => (finished = true));
+
+        await oleoduc(
+            streamArray(["a", "b", "c"]),
+            new Transform({
+                objectMode: true,
+                transform: (chunk: string, encoding, callback) =>
+                    chunk === "c" ? callback(new Error("boom")) : callback(null, chunk),
+            }),
+            last,
+        ).catch((e) => assertErrorMessage(e, "boom"));
+        await delay(() => {}, 20);
+
+        strictEqual(finished, true);
+    });
+
+    it("should resolve once every write of a pipeStreams given last is done", async () => {
+        const written: string[] = [];
+
+        await oleoduc(
+            streamArray(["a", "b", "c"]),
+            pipeStreams(
+                transformData((data: string) => data.toUpperCase()),
+                writeData(async (data: string) => {
+                    await delay(() => {}, 10);
+                    written.push(data);
+                }),
+            ),
+        );
+
+        deepStrictEqual(written, ["A", "B", "C"]);
+    });
+
+    it("should let stream.pipeline wait for every write of a pipeStreams given last", async () => {
+        const written: string[] = [];
+
+        await new Promise((resolve, reject) =>
+            pipeline(
+                streamArray(["a", "b", "c"]),
+                pipeStreams(
+                    new PassThrough({objectMode: true}),
+                    writeData(async (data: string) => {
+                        await delay(() => {}, 10);
+                        written.push(data);
+                    }),
+                ),
+                (err) => (err ? reject(err) : resolve(undefined)),
+            ),
+        );
+
+        deepStrictEqual(written, ["a", "b", "c"]);
     });
 });
