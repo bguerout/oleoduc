@@ -1,7 +1,7 @@
 import {deepStrictEqual, fail, notStrictEqual, ok, strictEqual, throws} from "assert";
 import {PassThrough, Stream, Transform, Writable} from "stream";
-import {IncomingMessage, ServerResponse} from "http";
-import {Socket} from "net";
+import {IncomingMessage, ServerResponse, createServer, get} from "http";
+import {AddressInfo, Socket} from "net";
 import {createSlowStream, createStream, delay, streamArray} from "./testUtils.ts";
 import {isReadableStream} from "../src/utils/isReadableStream.ts";
 import {finishesOnceEnded} from "../src/utils/wrapStreams.ts";
@@ -412,6 +412,25 @@ describe("pipeStreams", () => {
         const response = new ServerResponse(new IncomingMessage(new Socket()));
 
         strictEqual(finishesOnceEnded(response), true);
+    });
+
+    it("should finish once its last stream, an http response, has finished, then close", async () => {
+        const events: string[] = [];
+        const server = createServer((request, response) => {
+            response.on("finish", () => events.push("response:finish"));
+            const chain = pipeStreams(new PassThrough(), response);
+            chain.on("finish", () => events.push("finish"));
+            chain.on("close", () => events.push("close"));
+            chain.end("ok");
+        });
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        const {port} = server.address() as AddressInfo;
+
+        await new Promise((resolve) => get(`http://127.0.0.1:${port}`, (res) => res.resume().on("end", resolve)));
+        await delay(() => {}, 20);
+        server.close();
+
+        deepStrictEqual(events.slice(0, 2), ["response:finish", "finish"]);
     });
 
     it("should emit the error of its last stream when it is only writable", async () => {

@@ -1,8 +1,8 @@
 import {Writable, WritableOptions} from "stream";
-import {finishAfter} from "./finishAfter.ts";
+import {finishAfter, hasFinished} from "./finishAfter.ts";
 
 type DoneCallback = (error?: Error | null) => void;
-type WritableState = {_writableState?: {autoDestroy?: boolean; finished: boolean}};
+type WritableState = {_writableState?: {autoDestroy?: boolean}};
 
 function stateOf(stream: unknown) {
     return (stream as WritableState)._writableState;
@@ -28,8 +28,7 @@ export class WritableChain extends Writable {
             this.outputClosed = true;
             // Without autoDestroy (off by default up to Node 13), a stream never closes by itself: close with the output.
             // With it, close only when the output closes before it has finished: the chain will never finish then
-            const outputState = stateOf(this.output);
-            if (!stateOf(this)!.autoDestroy || !(outputState && outputState.finished)) {
+            if (!stateOf(this)!.autoDestroy || !hasFinished(this.output)) {
                 this.emit("close");
             }
         });
