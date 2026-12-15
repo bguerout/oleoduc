@@ -17,8 +17,9 @@ Typical use cases: reading a file line by line and inserting each document into 
   - `pipeStreams(...streams, [options])` pipes the streams and returns a single stream that forwards errors. This stream is iterable if the last one is readable.
 - `src/utils/` holds the internal machinery, not exported:
   - `parseArgs`: the last argument is taken as options if it is a plain object without a `pipe` method. It sets `objectMode: true` by default.
-  - `wrapStreams`, `Duplexer` and `WritableChain`: choose the stream that represents the whole chain.
-  - `pipeStreamsTogether`: forwards errors to that stream.
+  - `pipeChain`: pipes the streams with `stream.pipeline` (it destroys them all when one fails) and tells whether the stream the caller listens to got the error. `prepareStages` gives `pipeline` what it would not treat right: `shieldLast` for `process.stdout`, `process.stderr` and an http response given last, `adaptLegacy` for the streams of the old API.
+  - `pipeReadableFirst`: a chain that does not start with a writable stream; its last stream stands for the chain.
+  - `wrapStreams`, `Duplexer` and `WritableChain`: a chain that starts with a writable stream; the wrapper writes to the first stream, reads the last one (`Duplexer`) and finishes once `pipeline` has, and destroys the first stream when it is destroyed (`pipeline` destroys the others).
 - Parallelism in `transformData` and `filterData` relies on `parallel-transform`, the only runtime dependency (with its types); `writeData` counts its running writes itself.
 
 ## Commands

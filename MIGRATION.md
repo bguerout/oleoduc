@@ -43,6 +43,18 @@ A chain whose first stream is only readable, such as `pipeStreams(cursor, transf
 |---|---|
 | A stream of the old API (that only emits events: `through`, slow-stream...) given to `oleoduc` is destroyed when the chain fails, and the chain fails when it closes before its end | Nothing. |
 
+## pipeStreams, first stream writable
+
+A chain whose first stream is writable, such as `pipeStreams(new PassThrough(), transformData(...))` or `pipeStreams(transformData(...), writeData(...))`.
+
+| Change | What to do |
+|---|---|
+| A failing chain destroys every one of its streams, and emits `error` once, then `close`. It no longer delivers the chunks transformed before the failure, nor emits `end` or `finish`, and a `write()` after the failure is refused. This replaces the 0.10 entries below, where the streams after the one that fails were ended and the chain closed once its output had been read | Do not reuse a stream after a failure. Listen to `error` or `close` on the returned stream. |
+| The listeners of the first stream get the error too when another stream fails, whether the chain is listened to or not (they only got it when nobody listened to the chain) | Nothing, unless the same handler listens to the first stream and to the chain: it is called twice. |
+| A last stream destroyed before its end, without error, fails the chain with `ERR_STREAM_PREMATURE_CLOSE`. It used to make the chain finish and close | Handle the `error`, or keep the old behaviour by ignoring this code: `chain.on("error", (e) => { if (e.code !== "ERR_STREAM_PREMATURE_CLOSE") throw e; })`. |
+| Destroying the chain destroys its streams (when the consumer leaves, or when a `oleoduc` or a `signal` that holds the chain fails): they were left open | Nothing, unless you read one of its streams after destroying the chain. |
+| A chain whose last stream is `process.stdout`, `process.stderr` or a writable of the old API is a new writable stream that finishes with the last stream, not the first stream: `process.stdout` is written to, never ended | Nothing. |
+
 # Migrating from 0.9.x to 0.10.0
 
 Each change below comes with what to do to keep your code working.

@@ -35,8 +35,14 @@ export function adaptLegacy(stream: AnyStream, {readable, writable}: {readable: 
             }
         },
         final(callback) {
-            // The stream of the old API has finished once it has closed, or told it has
-            release = callback;
+            // The stream of the old API has finished once it has closed, or told it has: a stream can do both
+            let released = false;
+            release = () => {
+                if (!released) {
+                    released = true;
+                    callback();
+                }
+            };
             legacy.once("finish", release);
             legacy.end();
         },
