@@ -13,6 +13,7 @@ jobs:
       - run: npm test
       - run: npm run lint
       - run: npm run build
+      - run: bash .tools/check-package.sh
       - run: cd build && tar -czf ../build.tar.gz *
       - uses: actions/upload-artifact@v7
         with:

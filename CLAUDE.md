@@ -30,7 +30,10 @@ npm run build       # .tools/build.sh: dist/esm, dist/cjs and build/ (tests comp
 npm run coverage    # nyc, report in .coverage/
 npm run hooks       # installs a pre-commit hook that runs test, lint and build
 npm run mutation    # Stryker mutation testing (Node >= 22), report in .mutation/index.html
+bash .tools/check-package.sh  # after build: checks the tarball npm would publish (publint, attw, ESM and CJS import)
 ```
+
+`check-package.sh` runs in CI and in `release.sh` before the tag: a release cannot publish a tarball whose exports, types or files are broken. Published files are listed in the `files` field of `package.json`.
 
 To run a single test file: `npx mocha test/transformData-test.ts`.
 
@@ -52,5 +55,5 @@ Every surviving mutant is either killed by a new test or marked with a `// Stryk
   - mocha `describe`/`it`, with `assert` (`deepStrictEqual`, `strictEqual`);
   - helpers in `test/testUtils.ts` (`createStream`, `streamArray`, `delay`, `createSlowStream`, `assertErrorMessage`);
   - `it.only` is forbidden by the linter.
-- **Adding a public function**: create `src/<function>.ts`, export it with its types from `src/index.ts`, add `test/<function>-test.ts`, then document the function in `README.md` (API section table of contents and a dedicated section).
+- **Adding a public function**: create `src/<function>.ts`, export it with its types from `src/index.ts`, add `test/<function>-test.ts`, add its name to `EXPECTED_EXPORTS` in `.tools/package-smoke/check.cjs`, then document the function in `README.md` (API section table of contents and a dedicated section).
 - `dist/`, `build/` and `.coverage/` are generated and ignored by git: do not edit them.

@@ -57,6 +57,7 @@ function main() {
   npm test
   npm run lint
   npm run build
+  bash .tools/check-package.sh
 
   echo "Creating release tag..."
   git tag -a "${release_version}" -m "Release ${release_version}"
