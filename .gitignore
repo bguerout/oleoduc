@@ -5,5 +5,7 @@
 build/
 dist/
 node_modules/
+.mutation/
+.stryker-tmp/
 # Added by code-review-graph
 .code-review-graph/

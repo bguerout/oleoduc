@@ -15,6 +15,8 @@ class ParallelWrite<TInput> extends Writable {
     private _ondrain: ParallelOnDrain | null;
 
     constructor(maxParallel: number, opts: WritableOptions, onWrite: ParallelOnWrite<TInput>) {
+        // Only sizes the buffer of pending writes, nothing visible
+        // Stryker disable next-line LogicalOperator,MethodExpression: see above
         super({...opts, highWaterMark: opts.highWaterMark || Math.max(maxParallel, 16)});
         this._maxParallel = maxParallel;
         this._onWrite = onWrite;
@@ -25,6 +27,7 @@ class ParallelWrite<TInput> extends Writable {
     }
 
     _destroy() {
+        // Stryker disable next-line ConditionalExpression: destroy() already calls _destroy only once
         if (this._destroyed) return;
         this._destroyed = true;
         this.emit("close");
@@ -64,6 +67,8 @@ class ParallelWrite<TInput> extends Writable {
     }
 
     _drained() {
+        // A write has just ended, _running is below _maxParallel
+        // Stryker disable next-line ConditionalExpression,EqualityOperator: see above
         return this._flushed ? this._running === 0 : this._running < this._maxParallel;
     }
 }

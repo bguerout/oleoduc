@@ -1,5 +1,6 @@
 import {deepStrictEqual, fail} from "assert";
-import {assertErrorMessage, createStream, delay} from "./testUtils.ts";
+import {PassThrough, Stream, Transform} from "stream";
+import {assertErrorMessage, createStream, delay, streamArray} from "./testUtils.ts";
 import {pipeStreams, oleoduc, transformData, writeData} from "../src/index.ts";
 
 describe("oleoduc", () => {
@@ -116,6 +117,67 @@ describe("oleoduc", () => {
             fail();
         } catch (e) {
             assertErrorMessage(e, "You must provide at least one stream");
+        }
+    });
+
+    it("should resolve once the last stream of a pipeStreams given last has processed every chunk", async () => {
+        const processed: number[] = [];
+        const last = new Transform({
+            objectMode: true,
+            transform: (chunk, encoding, callback) => {
+                setTimeout(() => {
+                    processed.push(chunk);
+                    callback();
+                }, 10);
+            },
+        });
+
+        await oleoduc(streamArray([1, 2, 3]), pipeStreams(new PassThrough({objectMode: true}), last));
+
+        deepStrictEqual(processed, [1, 2, 3]);
+    });
+
+    it("can read a stream of the old API", async () => {
+        const legacy = new Stream();
+        const result: string[] = [];
+        const done = oleoduc(
+            legacy as unknown as NodeJS.ReadableStream,
+            writeData((data: string) => {
+                result.push(data);
+            }),
+        );
+
+        legacy.emit("data", "a");
+        legacy.emit("end");
+        await done;
+
+        deepStrictEqual(result, ["a"]);
+    });
+
+    it("should resolve when the last stream is only readable", async function () {
+        if (parseInt(process.versions.node) < 14) {
+            this.skip(); // Node 13 and previous do not close a readable stream once it has ended
+        }
+        const source = streamArray(["a", "b"]);
+        source.resume();
+
+        await oleoduc(source);
+    });
+
+    it("should reject when the last stream of a chain starting with a writable fails", async () => {
+        const first = new PassThrough({objectMode: true});
+        const last = transformData(() => {
+            throw new Error("boom");
+        });
+        const done = oleoduc(first, last);
+        last.resume();
+        first.end("a");
+
+        try {
+            await done;
+            fail();
+        } catch (e) {
+            assertErrorMessage(e, "boom");
         }
     });
 });

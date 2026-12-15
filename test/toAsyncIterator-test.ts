@@ -1,3 +1,4 @@
+import {EventEmitter} from "events";
 import {PassThrough, Readable} from "stream";
 import {deepStrictEqual, fail} from "assert";
 import {assertErrorMessage, createStream} from "./testUtils.ts";
@@ -68,5 +69,21 @@ describe("toAsyncIterator", () => {
         }
 
         readable.push(null);
+    });
+
+    it("can iterate over a stream of the old API", async () => {
+        const old = Object.assign(new EventEmitter(), {pause: () => {}, resume: () => {}});
+        setTimeout(() => {
+            old.emit("data", "a");
+            old.emit("data", "b");
+            old.emit("end");
+        }, 10);
+
+        const chunks: string[] = [];
+        for await (const chunk of toAsyncIterator(old as unknown as NodeJS.ReadableStream)) {
+            chunks.push(String(chunk));
+        }
+
+        deepStrictEqual(chunks.join(""), "ab");
     });
 });

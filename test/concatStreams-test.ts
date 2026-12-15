@@ -1,6 +1,6 @@
-import {deepStrictEqual} from "assert";
-import {concatStreams, writeData} from "../src/index.ts";
-import {delay, streamArray} from "./testUtils.ts";
+import {deepStrictEqual, fail} from "assert";
+import {concatStreams, oleoduc, writeData} from "../src/index.ts";
+import {assertErrorMessage, delay, streamArray} from "./testUtils.ts";
 import {Readable} from "stream";
 
 describe("concatStreams", () => {
@@ -66,5 +66,37 @@ describe("concatStreams", () => {
         }
 
         deepStrictEqual(chunks, ["andré", "bruno"]);
+    });
+
+    it("can concat a single stream", async () => {
+        const result: string[] = [];
+
+        await oleoduc(
+            concatStreams(streamArray(["a", "b"])),
+            writeData((data: string) => {
+                result.push(data);
+            }),
+        );
+
+        deepStrictEqual(result, ["a", "b"]);
+    });
+
+    it("should propagate the error of a concatenated stream", async () => {
+        const failing = new Readable({
+            objectMode: true,
+            read() {
+                this.destroy(new Error("boom"));
+            },
+        });
+
+        try {
+            await oleoduc(
+                concatStreams(streamArray(["a"]), failing),
+                writeData(() => {}),
+            );
+            fail();
+        } catch (e) {
+            assertErrorMessage(e, "boom");
+        }
     });
 });

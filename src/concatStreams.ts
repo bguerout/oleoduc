@@ -26,7 +26,9 @@ export function concatStreams(
 ): NodeJS.ReadWriteStream {
     const {params, options} = parseArgs<NodeJS.ReadableStream | NextStreamCallback, TransformOptions>(args);
     const cursor = asCursor(params);
+    // Stryker disable next-line BooleanLiteral: parseArgs always sets objectMode, which replaces this default
     const passThrough = new PassThrough({objectMode: true, ...options});
+    // Stryker disable next-line CallExpression: streams are piped one at a time, their listeners never pile up
     passThrough.setMaxListeners(0);
 
     async function concat() {
@@ -46,6 +48,7 @@ export function concatStreams(
 }
 
 function isFunction(streams: (NodeJS.ReadableStream | NextStreamCallback)[]) {
+    // Stryker disable next-line ConditionalExpression: a function followed by streams is outside the typed API
     return streams.length === 1 && typeof streams[0] === "function";
 }
 

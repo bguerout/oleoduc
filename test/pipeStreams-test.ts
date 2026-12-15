@@ -1,6 +1,7 @@
-import {deepStrictEqual, fail} from "assert";
-import {createSlowStream, createStream} from "./testUtils.ts";
-import {pipeStreams, flattenArray, transformData, writeData} from "../src/index.ts";
+import {deepStrictEqual, fail, notStrictEqual, ok, strictEqual, throws} from "assert";
+import {PassThrough, Stream, Transform, Writable} from "stream";
+import {createSlowStream, createStream, delay, streamArray} from "./testUtils.ts";
+import {oleoduc, pipeStreams, flattenArray, transformData, writeData} from "../src/index.ts";
 
 describe("pipeStreams", () => {
     it("can pipe streams", (done) => {
@@ -196,5 +197,396 @@ describe("pipeStreams", () => {
                 deepStrictEqual(e.message, "write error");
                 done();
             });
+    });
+
+    it("should throw when no stream is given", () => {
+        throws(() => (pipeStreams as (...args: unknown[]) => unknown)(), /You must provide at least one stream/);
+    });
+
+    it("should return the stream itself when it is the only one", () => {
+        const stream = new PassThrough();
+
+        strictEqual(pipeStreams(stream), stream);
+    });
+
+    it("should return the last stream when the first one is only readable", () => {
+        const last = writeData(() => {});
+
+        strictEqual(pipeStreams(streamArray([]), last), last);
+    });
+
+    it("should return the first stream when the last one is only writable", () => {
+        const first = new PassThrough({objectMode: true});
+
+        strictEqual(
+            pipeStreams(
+                first,
+                writeData(() => {}),
+            ),
+            first,
+        );
+    });
+
+    it("should not make a chain ending with a writable iterable", () => {
+        const chain = pipeStreams(
+            streamArray([]),
+            writeData(() => {}),
+        );
+
+        strictEqual(Symbol.asyncIterator in chain, false);
+    });
+
+    it("should keep the binary mode given in options", () => {
+        type States = {_readableState: {objectMode: boolean}; _writableState: {objectMode: boolean}};
+        const chain = pipeStreams(new PassThrough(), new PassThrough(), {objectMode: false}) as unknown as States;
+
+        strictEqual(chain._readableState.objectMode, false);
+        strictEqual(chain._writableState.objectMode, false);
+    });
+
+    it("should emit finish once the last stream has finished", async () => {
+        const last = new Transform({
+            objectMode: true,
+            transform: (chunk, encoding, callback) => {
+                setTimeout(() => callback(null, chunk), 10);
+            },
+        });
+        let lastFinished = false;
+        const lastFinish = new Promise((resolve) => {
+            last.on("finish", () => {
+                lastFinished = true;
+                resolve(undefined);
+            });
+        });
+        const chain = pipeStreams(new PassThrough({objectMode: true}), last);
+        const finishes: boolean[] = [];
+        chain.on("finish", () => finishes.push(lastFinished));
+
+        chain.resume();
+        chain.write("a");
+        chain.end("b");
+        await lastFinish;
+        await delay(() => {}, 20);
+
+        deepStrictEqual(finishes, [true]);
+    });
+
+    it("should emit close once when the last stream closes", async () => {
+        const last = new PassThrough({objectMode: true});
+        const lastClose = new Promise((resolve) => last.on("close", resolve));
+        const chain = pipeStreams(new PassThrough({objectMode: true}), last);
+        let closes = 0;
+        chain.on("close", () => closes++);
+
+        chain.resume();
+        chain.end("a");
+        await new Promise((resolve) => chain.on("finish", resolve));
+        last.destroy(); // Node 12 and previous do not close a stream once it has ended
+        await lastClose;
+        await delay(() => {}, 20);
+
+        strictEqual(closes, 1);
+    });
+
+    it("should finish when the last stream finishes without closing", async () => {
+        const last = new PassThrough({objectMode: true, autoDestroy: false});
+        const chain = pipeStreams(new PassThrough({objectMode: true}), last);
+        const finish = new Promise((resolve) => chain.on("finish", resolve));
+
+        chain.resume();
+        chain.end("a");
+
+        await finish;
+    });
+
+    it("should finish when the last stream has been destroyed before the end", async () => {
+        const last = new PassThrough({objectMode: true});
+        const chain = pipeStreams(new PassThrough({objectMode: true}), last);
+        const finish = new Promise((resolve) => chain.on("finish", resolve));
+
+        chain.resume();
+        chain.write("a");
+        last.destroy();
+        await delay(() => {}, 10);
+        chain.end();
+
+        await finish;
+    });
+
+    it("should finish when the last stream is destroyed while the chain ends", async () => {
+        const last = new Transform({
+            objectMode: true,
+            transform: (chunk, encoding, callback) => {
+                setTimeout(() => callback(null, chunk), 50);
+            },
+        });
+        const chain = pipeStreams(new PassThrough({objectMode: true}), last);
+        const finish = new Promise((resolve) => chain.on("finish", resolve));
+
+        chain.resume();
+        chain.end("a");
+        await delay(() => {}, 10);
+        last.destroy();
+
+        await finish;
+    });
+
+    it("should finish when the last stream has finished before the chain ends", async () => {
+        let taken = false;
+        const takeOne = new Transform({
+            objectMode: true,
+            transform(chunk, encoding, callback) {
+                if (!taken) {
+                    taken = true;
+                    this.push(chunk);
+                    this.push(null);
+                }
+                callback();
+            },
+        });
+        const last = new PassThrough({objectMode: true, autoDestroy: false});
+        const chain = pipeStreams(new PassThrough({objectMode: true}), takeOne, last);
+        const finish = new Promise((resolve) => chain.on("finish", resolve));
+
+        chain.resume();
+        chain.write("a");
+        chain.write("b");
+        await new Promise((resolve) => last.on("finish", resolve));
+        chain.end();
+
+        await finish;
+    });
+
+    it("should close once when the last stream fails", async () => {
+        const chain = pipeStreams(
+            new PassThrough({objectMode: true}),
+            transformData(() => {
+                throw new Error("boom");
+            }),
+        );
+        let closes = 0;
+        chain.on("close", () => closes++);
+        const error = new Promise((resolve) => chain.on("error", resolve));
+
+        chain.resume();
+        chain.write("a");
+        await error;
+        await delay(() => {}, 20);
+
+        strictEqual(closes, 1);
+    });
+
+    it("should emit close when the last stream is destroyed before its end", async () => {
+        const last = new PassThrough({objectMode: true});
+        const chain = pipeStreams(new PassThrough({objectMode: true}), last);
+        const close = new Promise((resolve) => chain.on("close", resolve));
+
+        chain.resume();
+        chain.write("a");
+        last.destroy();
+
+        await close;
+    });
+
+    it("should emit close once when the last stream closes, with autoDestroy off", async () => {
+        const last = new PassThrough({objectMode: true});
+        const chain = pipeStreams(new PassThrough({objectMode: true}), last, {objectMode: true, autoDestroy: false});
+        let closes = 0;
+        chain.on("close", () => closes++);
+
+        chain.resume();
+        chain.end("a");
+        await new Promise((resolve) => chain.on("finish", resolve));
+        last.destroy();
+        await delay(() => {}, 20);
+
+        strictEqual(closes, 1);
+    });
+
+    it("should not emit close a second time when the first stream is returned", async () => {
+        const first = new PassThrough({objectMode: true});
+        const last = new Writable({objectMode: true, write: (chunk, encoding, callback) => callback()});
+        const chain = pipeStreams(first, last);
+        let closes = 0;
+        chain.on("close", () => closes++);
+
+        chain.end("a");
+        await new Promise((resolve) => last.on("finish", resolve));
+        await delay(() => {}, 20);
+        first.destroy(); // Node 12 and previous do not close a stream once it has ended
+        last.destroy();
+        await delay(() => {}, 20);
+
+        strictEqual(closes, 1);
+    });
+
+    it("should not buffer more than its highWaterMark when the consumer is slow", async () => {
+        const chain = pipeStreams(new PassThrough({objectMode: true}), new PassThrough({objectMode: true}));
+        let maxBuffered = 0;
+        const done = oleoduc(
+            chain,
+            writeData(async () => {
+                maxBuffered = Math.max(maxBuffered, chain.readableLength);
+                await delay(() => {}, 1);
+            }),
+        );
+
+        for (let i = 0; i < 100; i++) {
+            chain.write(String(i));
+        }
+        chain.end();
+        await done;
+
+        ok(maxBuffered <= chain.readableHighWaterMark, `${maxBuffered} chunks buffered`);
+    });
+
+    it("should wrap a stream of the old API into a new stream", () => {
+        const last = writeData(() => {});
+
+        notStrictEqual(pipeStreams(new Stream() as unknown as NodeJS.ReadableStream, last), last);
+    });
+
+    it("should emit finish and close when the last stream after a stream of the old API does", async () => {
+        const legacy = new Stream();
+        const last = new PassThrough({objectMode: true});
+        const chain = pipeStreams(legacy as unknown as NodeJS.ReadableStream, last);
+        const events: string[] = [];
+        chain.on("finish", () => events.push("finish"));
+        chain.on("close", () => events.push("close"));
+
+        legacy.emit("data", "a");
+        legacy.emit("end");
+        last.resume();
+        await new Promise((resolve) => last.on("finish", resolve));
+        last.destroy(); // Node 12 and previous do not close a stream once it has ended
+        await delay(() => {}, 20);
+
+        deepStrictEqual(events, ["finish", "close"]);
+    });
+
+    it("should close when a stream other than the last one fails", async () => {
+        const chain = pipeStreams(
+            transformData((data: number) => {
+                if (data === 2) {
+                    throw new Error("boom");
+                }
+                return data;
+            }),
+            new PassThrough({objectMode: true}),
+        );
+        const close = new Promise((resolve) => chain.on("close", resolve));
+        chain.on("error", () => {});
+
+        chain.resume();
+        streamArray([1, 2, 3]).pipe(chain);
+
+        await close;
+    });
+
+    it("should not close while its output has not been read", async () => {
+        const last = new PassThrough({objectMode: true});
+        const chain = pipeStreams(new PassThrough({objectMode: true}), last);
+        let closes = 0;
+        chain.on("close", () => closes++);
+
+        chain.end("a");
+        await new Promise((resolve) => last.on("end", resolve));
+        await delay(() => {}, 20);
+
+        strictEqual(closes, 0);
+    });
+
+    it("should not destroy the stream it returns when another one fails", async () => {
+        const last = new PassThrough({objectMode: true});
+        const chain = pipeStreams(
+            streamArray([1]),
+            transformData(() => {
+                throw new Error("boom");
+            }),
+            last,
+        );
+
+        await new Promise((resolve) => chain.on("error", resolve));
+        await delay(() => {}, 10);
+
+        strictEqual(last.destroyed, false);
+    });
+
+    it("should deliver the chunks transformed before a failure", async () => {
+        const chain = pipeStreams(
+            new PassThrough({objectMode: true}),
+            transformData((data: string) => {
+                if (data === "e") {
+                    throw new Error("boom");
+                }
+                return data;
+            }),
+        );
+        chain.on("error", () => {});
+        const delivered: string[] = [];
+        const destination = new Writable({
+            objectMode: true,
+            highWaterMark: 1,
+            write: (chunk, encoding, callback) => {
+                delivered.push(chunk);
+                setTimeout(callback, 20);
+            },
+        });
+        const finish = new Promise((resolve) => destination.on("finish", resolve));
+
+        chain.pipe(destination);
+        ["a", "b", "c", "d"].forEach((data) => chain.write(data));
+        chain.end("e");
+        await finish;
+
+        deepStrictEqual(delivered, ["a", "b", "c", "d"]);
+    });
+
+    it("should close once when a stream other than the last one fails after the chain has ended", async () => {
+        const chain = pipeStreams(
+            new PassThrough({objectMode: true}),
+            transformData((data: string) => {
+                if (data === "c") {
+                    throw new Error("boom");
+                }
+                return data;
+            }),
+            new PassThrough({objectMode: true}),
+        );
+        let closes = 0;
+        chain.on("close", () => closes++);
+        chain.on("error", () => {});
+
+        chain.resume();
+        ["a", "b", "c"].forEach((data) => chain.write(data));
+        chain.end("e");
+        await delay(() => {}, 100);
+
+        strictEqual(closes, 1);
+    });
+
+    it("should close after its end when a stream other than the last one fails", async () => {
+        const chain = pipeStreams(
+            new PassThrough({objectMode: true}),
+            transformData((data: string) => {
+                if (data === "c") {
+                    throw new Error("boom");
+                }
+                return data;
+            }),
+            new PassThrough({objectMode: true}),
+        );
+        const events: string[] = [];
+        chain.on("error", () => events.push("error"));
+        chain.on("end", () => events.push("end"));
+        chain.on("close", () => events.push("close"));
+
+        ["a", "b", "c"].forEach((data) => chain.write(data));
+        chain.end();
+        await delay(() => {}, 50);
+        chain.resume();
+        await delay(() => {}, 50);
+
+        deepStrictEqual(events, ["error", "end", "close"]);
     });
 });

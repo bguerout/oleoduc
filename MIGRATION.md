@@ -34,6 +34,16 @@ function groupDataLegacy({ size = 1 } = {}) {
 }
 ```
 
+## pipeStreams
+
+A chain whose first stream is writable and last stream readable, such as `pipeStreams(new PassThrough(), transformData(...))`:
+
+| Change | What to do |
+|---|---|
+| `finish` is emitted once, when the last stream has finished. It was emitted a first time as soon as the first stream had finished. `oleoduc` given such a chain last now resolves once every chunk has gone through it, instead of before. As for a `Transform`, the chain can only finish if its output is read: past its buffers, a chain nobody reads never finishes, and `oleoduc` does not read its last stream | Read the output of the chain (`pipe`, `resume()` or `for await`) before waiting for its `finish`. With `oleoduc`, end the chain with a writable stream such as `writeData`, or call `resume()` on it. If you listened to the `finish` of the chain to know that its first stream had finished, listen to the `finish` of the first stream instead. |
+| On Node 14 and later, `close` is emitted once, after the chain has ended and finished, instead of twice. It is no longer emitted while the output of the chain has not been read to the end | Remove the code that ignored the second `close`. Read the output of the chain to the end before waiting for its `close`. |
+| When one of its streams fails, the chain emits `finish` only if it had been ended (`end()`). If the failing stream still ends the next one, as `transformData` and `filterData` do, the chain emits `close` once its output has been read to the end. A stream destroyed on error, such as a `Transform` or `accumulateData`, leaves the chain open, as before. The chain emitted the `finish` and `close` of its last stream | Listen for `error` to know that a chain has failed, not for `finish` or `close`. |
+
 ## readLineByLine
 
 | Change | What to do |

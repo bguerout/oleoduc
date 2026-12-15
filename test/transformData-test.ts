@@ -91,4 +91,11 @@ describe("transformData", () => {
                 done();
             });
     });
+
+    it("should honor the stream options", () => {
+        const stream = transformData((data) => data, {highWaterMark: 1});
+
+        strictEqual(stream.readableHighWaterMark, 1);
+        strictEqual(stream.writableHighWaterMark, 1);
+    });
 });

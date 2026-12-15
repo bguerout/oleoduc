@@ -1,0 +1,31 @@
+{
+    "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+    "testRunner": "mocha",
+    "testRunnerNodeArgs": [
+        "--import",
+        "tsx"
+    ],
+    "mochaOptions": {
+        "spec": [
+            "test/**/*-test.ts"
+        ],
+        "config": ".mocharc.json"
+    },
+    "mutate": [
+        "src/**/*.ts"
+    ],
+    "coverageAnalysis": "perTest",
+    "reporters": [
+        "clear-text",
+        "html",
+        "json",
+        "progress"
+    ],
+    "htmlReporter": {
+        "fileName": ".mutation/index.html"
+    },
+    "jsonReporter": {
+        "fileName": ".mutation/mutation.json"
+    },
+    "tempDirName": ".stryker-tmp"
+}

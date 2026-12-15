@@ -1,7 +1,7 @@
 import {deepStrictEqual, strictEqual, fail, ok} from "assert";
 import {Transform} from "stream";
 import {accumulateData, oleoduc, writeData} from "../src/index.ts";
-import {createStream, delay, streamArray} from "./testUtils.ts";
+import {assertErrorMessage, createStream, delay, streamArray} from "./testUtils.ts";
 
 describe("accumulateData", () => {
     it("can accumulateData by grouping them (flush)", (done) => {
@@ -463,5 +463,88 @@ describe("accumulateData", () => {
         );
 
         deepStrictEqual(result, []);
+    });
+
+    it("should catch error in finalize", async () => {
+        try {
+            await oleoduc(
+                streamArray([1]),
+                accumulateData((acc: number, data: number) => acc + data, {
+                    accumulator: 0,
+                    finalize: () => {
+                        throw new Error("finalize error");
+                    },
+                }),
+                writeData(() => {}),
+            );
+            fail();
+        } catch (e) {
+            assertErrorMessage(e, "finalize error");
+        }
+    });
+
+    it("should honor the stream options", () => {
+        const stream = accumulateData((acc) => acc, {highWaterMark: 3}) as Transform;
+
+        strictEqual(stream.readableHighWaterMark, 3);
+        strictEqual(stream.writableHighWaterMark, 3);
+    });
+
+    it("should ignore every stream method given as options", async () => {
+        const called: string[] = [];
+        const record = (name: string) => () => {
+            called.push(name);
+        };
+        const result: unknown[] = [];
+        const stream = accumulateData(
+            (acc, data: number, flush) => {
+                flush(data);
+                return acc;
+            },
+            {
+                flush: record("flush"),
+                read: record("read"),
+                write: record("write"),
+                writev: record("writev"),
+                final: record("final"),
+                destroy: record("destroy"),
+                construct: record("construct"),
+            },
+        ) as Transform;
+        const done = oleoduc(
+            stream,
+            writeData((data: unknown) => {
+                result.push(data);
+            }),
+        );
+
+        // Writes done at once are buffered: the stream would write them with writev
+        stream.write(1);
+        stream.write(2);
+        stream.write(3);
+        stream.end();
+        await done;
+        await delay(() => {}, 10);
+
+        deepStrictEqual(result, [1, 2, 3]);
+        deepStrictEqual(called, []);
+    });
+
+    it("should keep transforming when its buffer is full", async () => {
+        const result: number[] = [];
+
+        await oleoduc(
+            streamArray(Array.from({length: 50}, (value, index) => index)),
+            accumulateData((acc, data: number, flush) => {
+                flush(data);
+                return acc;
+            }),
+            writeData(async (data: number) => {
+                await delay(() => {}, 1);
+                result.push(data);
+            }),
+        );
+
+        strictEqual(result.length, 50);
     });
 });
