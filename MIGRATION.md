@@ -61,7 +61,7 @@ A chain whose first stream is writable and last stream only writable, such as `p
 
 | Change | What to do |
 |---|---|
-| A new writable stream is returned instead of the first stream. It emits `finish` once the last stream has finished, instead of as soon as the first one had: `oleoduc` and `stream.pipeline` given such a chain last resolved before the writes were done, and now wait for them. A chain nested in another one no longer stalls. When one of its streams fails, it emits `error` once, then `close` once the last stream has finished or closed, and never `finish`. The returned stream is not readable, and its TypeScript type is `NodeJS.WritableStream` | Nothing, unless you used the returned stream as the first one: keep a reference to the first stream to compare it, pipe it or read it. |
+| A new writable stream is returned instead of the first stream. It emits `finish` once the last stream has finished, instead of as soon as the first one had: `oleoduc` and `stream.pipeline` given such a chain last resolved before the writes were done, and now wait for them. A chain nested in another one no longer stalls. When one of its streams fails, it emits `error` once, then `close` once the last stream has finished or closed, and never `finish`. When nobody listens for `error` on it, the listeners of the first stream get the errors of the other streams, as in 0.9.x, when the chain was its first stream: code that ignores the returned stream and listens to its first stream keeps working. The returned stream is not readable, and its TypeScript type is `NodeJS.WritableStream` | Nothing, unless you used the returned stream as the first one: keep a reference to the first stream to compare it, pipe it or read it. |
 
 ## readLineByLine
 
