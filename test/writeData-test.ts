@@ -210,4 +210,56 @@ describe("writeData", () => {
 
         deepStrictEqual(errors, ["error 1"]);
     });
+
+    it("should emit the error given to destroy, then close once", async () => {
+        const writable = writeData(() => {}) as NodeJS.WritableStream & {destroy: (error?: Error) => void};
+        const events: string[] = [];
+        writable.on("error", (e: Error) => events.push(`error ${e.message}`));
+        writable.on("close", () => events.push("close"));
+
+        writable.destroy(new Error("destroyed"));
+        await delay(() => {}, 20);
+
+        deepStrictEqual(events, ["error destroyed", "close"]);
+    });
+
+    it("should close once without error when destroyed without error", async () => {
+        const writable = writeData(() => {}) as NodeJS.WritableStream & {destroy: (error?: Error) => void};
+        const events: string[] = [];
+        writable.on("error", (e: Error) => events.push(`error ${e.message}`));
+        writable.on("close", () => events.push("close"));
+
+        writable.destroy();
+        await delay(() => {}, 20);
+
+        deepStrictEqual(events, ["close"]);
+    });
+
+    it("should emit a single error then close once when a write fails", async () => {
+        const writable = writeData(() => {
+            throw new Error("write failed");
+        });
+        const events: string[] = [];
+        writable.on("error", (e: Error) => events.push(`error ${e.message}`));
+        writable.on("close", () => events.push("close"));
+
+        writable.write("a");
+        await delay(() => {}, 20);
+
+        deepStrictEqual(events, ["error write failed", "close"]);
+    });
+
+    it("should reject oleoduc when writeData is destroyed with an error", async () => {
+        const source = createStream();
+        const writable = writeData(() => {}) as NodeJS.WritableStream & {destroy: (error?: Error) => void};
+        source.push("a");
+        setTimeout(() => writable.destroy(new Error("destroyed")), 10);
+
+        try {
+            await oleoduc(source, writable);
+            fail();
+        } catch (e) {
+            assertErrorMessage(e, "destroyed");
+        }
+    });
 });

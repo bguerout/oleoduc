@@ -26,10 +26,14 @@ class ParallelWrite<TInput> extends Writable {
         this._ondrain = null;
     }
 
-    _destroy() {
+    _destroy(err: Error | null) {
         // Stryker disable next-line ConditionalExpression: destroy() already calls _destroy only once
         if (this._destroyed) return;
         this._destroyed = true;
+        // Emitted at once: Node 13 and previous unpipe a stream on close, and a write in between would fail
+        if (err) {
+            this.emit("error", err);
+        }
         this.emit("close");
     }
 

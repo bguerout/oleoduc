@@ -135,4 +135,106 @@ describe("toAsyncIterator", () => {
             [errorListeners, endListeners],
         );
     });
+
+    function endlessStream(options: {autoDestroy?: boolean} = {}) {
+        let i = 0;
+        return new Readable({
+            objectMode: true,
+            ...options,
+            read() {
+                this.push(i++);
+            },
+        });
+    }
+
+    it("should destroy the stream when the loop is left with break", async () => {
+        const readable = endlessStream();
+
+        for await (const chunk of toAsyncIterator(readable)) {
+            if ((chunk as unknown) === 2) {
+                break;
+            }
+        }
+
+        deepStrictEqual(readable.destroyed, true);
+    });
+
+    it("should destroy the stream when the loop throws", async () => {
+        const readable = endlessStream();
+
+        try {
+            for await (const chunk of toAsyncIterator(readable)) {
+                if ((chunk as unknown) === 2) {
+                    throw new Error("loop failed");
+                }
+            }
+            fail();
+        } catch (e) {
+            assertErrorMessage(e, "loop failed");
+        }
+
+        deepStrictEqual(readable.destroyed, true);
+    });
+
+    it("should destroy the stream returned by pipeStreams when the loop is left with break", async () => {
+        const chain = pipeStreams(
+            endlessStream(),
+            transformData((data: number) => data),
+        );
+        // transformData (parallel-transform) emits close when destroyed, without setting destroyed
+        let closed = false;
+        chain.on("close", () => (closed = true));
+
+        for await (const chunk of chain) {
+            if ((chunk as unknown) === 2) {
+                break;
+            }
+        }
+
+        deepStrictEqual(closed, true);
+    });
+
+    it("should not destroy a stream iterated to its end", async () => {
+        const readable = new Readable({objectMode: true, autoDestroy: false, read() {}});
+        readable.push("a");
+        readable.push(null);
+
+        const chunks = [];
+        for await (const chunk of toAsyncIterator(readable)) {
+            chunks.push(chunk);
+        }
+
+        deepStrictEqual(chunks, ["a"]);
+        deepStrictEqual(readable.destroyed, false);
+    });
+
+    it("should keep the stream open when the loop is left through an iterable without return", async () => {
+        const chain = pipeStreams(
+            streamArray([1, 2, 3, 4]),
+            transformData((data: number) => data),
+        );
+        // The way to keep reading after a break, given in MIGRATION.md
+        const iterator = chain[Symbol.asyncIterator]();
+        const keepOpen = {[Symbol.asyncIterator]: () => ({next: () => iterator.next()})};
+
+        const first = [];
+        for await (const chunk of keepOpen) {
+            first.push(chunk);
+            if ((chunk as unknown) === 2) {
+                break;
+            }
+        }
+        const rest = [];
+        for await (const chunk of keepOpen) {
+            rest.push(chunk);
+        }
+
+        deepStrictEqual(
+            [first, rest],
+            [
+                [1, 2],
+                [3, 4],
+            ],
+        );
+    });
 });

@@ -27,16 +27,23 @@ export async function* toAsyncIterator(stream: NodeJS.ReadableStream) {
         });
     });
 
-    while (!ended) {
-        // Without size, a binary stream returns all its buffered data and an object stream a single object
-        const chunk = stream.read();
-        if (chunk !== null) {
-            yield chunk;
-            continue;
-        }
+    try {
+        while (!ended) {
+            // Without size, a binary stream returns all its buffered data and an object stream a single object
+            const chunk = stream.read();
+            if (chunk !== null) {
+                yield chunk;
+                continue;
+            }
 
-        const onReadable = new Promise((res) => stream.once("readable", res));
-        await Promise.race([onEnded, onReadable]);
+            const onReadable = new Promise((res) => stream.once("readable", res));
+            await Promise.race([onEnded, onReadable]);
+        }
+    } finally {
+        // Left before its end (break, return, an error), as the native iterator of a stream does
+        if (!ended) {
+            (stream as Readable).destroy();
+        }
     }
 }
 
