@@ -85,6 +85,7 @@ A chain whose first stream is writable and last stream only writable, such as `p
 |---|---|
 | A cell holding the separator, a double quote or a line break is enclosed in double quotes, and its double quotes are doubled (RFC 4180). The column names follow the same rule. Such a cell was written as it was, which shifted the columns of its line or split it | Nothing, unless your `mapper` adds or escapes double quotes itself (``mapper: (v) => `"${v}"` ``): remove it, or the cells are escaped twice (`"""John"""`). To keep the 0.9.x output, pass `escape: false`. |
 | The value returned by the `mapper` is escaped | Return the value of the cell from the `mapper`, without quoting it. |
+| A `separator` holding a double quote or a line break throws an error, unless `escape` is `false`: its cells could not be read back | Use another separator, or pass `escape: false`. |
 
 ## writeData
 

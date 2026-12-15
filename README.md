@@ -562,12 +562,14 @@ await oleoduc(
 Allows data to be streamed as if it were a csv
 
 A cell holding the separator, a double quote or a line break is enclosed in double quotes, and its double quotes are
-doubled ([RFC 4180](https://www.rfc-editor.org/rfc/rfc4180)). The column names follow the same rule. Lines end with `\n`.
+doubled ([RFC 4180](https://www.rfc-editor.org/rfc/rfc4180)). With a separator of several characters, a cell holding any
+of them is enclosed. The column names follow the same rule. Lines end with `\n`.
 
 #### Parameters
 
 - `options`:
-    - `separator`: The separator between columns (default : `;`)
+    - `separator`: The separator between columns (default : `;`). It cannot hold a double quote or a line break unless
+      `escape` is `false`
     - `columns`: An object to map each column (default: the keys of the object)
     - `mapper`: A function with signature `function(value)` that must return the value of the current cell. The
       value it returns is escaped: it must not add double quotes itself

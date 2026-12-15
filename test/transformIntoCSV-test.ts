@@ -196,7 +196,7 @@ describe("transformIntoCSV", () => {
 
     it("should quote according to the separator given", async () => {
         strictEqual(await toCSV([{a: "x|y", b: "x;y"}], {separator: "|"}), 'a|b\n"x|y"|x;y\n');
-        strictEqual(await toCSV([{a: "x|y", b: "x||y"}], {separator: "||"}), 'a||b\nx|y||"x||y"\n');
+        strictEqual(await toCSV([{a: "x|y", b: "x||y"}], {separator: "||"}), 'a||b\n"x|y"||"x||y"\n');
     });
 
     it("should escape the value returned by the mapper", async () => {
@@ -213,5 +213,32 @@ describe("transformIntoCSV", () => {
             await toCSV([{name: "Dupont; Jean", note: 'dit "oui"', d: null}], {escape: false}),
             'name;note;d\nDupont; Jean;dit "oui";\n',
         );
+    });
+
+    it("should quote a value holding a part of a separator of several characters", async () => {
+        strictEqual(await toCSV([{a: "x|", b: "y"}], {separator: "||"}), 'a||b\n"x|"||y\n');
+        strictEqual(await toCSV([{a: "x", b: "|y"}], {separator: "||"}), 'a||b\nx||"|y"\n');
+        strictEqual(await toCSV([{a: "x,y", b: "x y", c: "xy"}], {separator: ", "}), 'a, b, c\n"x,y", "x y", xy\n');
+    });
+
+    it("should reject a separator holding a double quote or a line break when escaping", () => {
+        for (const separator of ['"', ";\n", "\r"]) {
+            try {
+                transformIntoCSV({separator});
+                fail();
+            } catch (e) {
+                strictEqual(
+                    (e as Error).message,
+                    "The separator cannot hold a double quote or a line break when escaping",
+                );
+            }
+        }
+        ok(transformIntoCSV({separator: '"', escape: false}));
+    });
+
+    it("should give the mapper the index of the cell, as in 0.9.x", async () => {
+        const mapper = ((value: string, index: number) => `${index}:${value}`) as never;
+
+        strictEqual(await toCSV([{a: "x", b: "y"}], {mapper, escape: false}), "0:a;1:b\n0:x;1:y\n");
     });
 });
