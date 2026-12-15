@@ -1,8 +1,31 @@
-import {deepStrictEqual, fail, ok} from "assert";
+import {deepStrictEqual, fail, strictEqual} from "assert";
 import {createStream, delay} from "./testUtils.ts";
 import {filterData, transformData, writeData} from "../src/index.ts";
 
-type AccParallelData = {number: number; timestamp: number};
+// Counts the tasks running at the same time: parallelism is checked without measuring any duration,
+// which a slow runner or a GC pause would make fail
+function trackConcurrency() {
+    let running = 0;
+    let max = 0;
+    return {
+        run<T>(task: () => T, ms: number) {
+            running++;
+            max = Math.max(max, running);
+            return delay(() => {
+                running--;
+                return task();
+            }, ms);
+        },
+        max: () => max,
+    };
+}
+
+function createNumbers() {
+    const source = createStream();
+    [1, 2, 3, 4, 5, 6].forEach((number) => source.push(number));
+    source.push(null);
+    return source;
+}
 
 describe("parallel", () => {
     it("can run parallel task with order preserved", (done) => {
@@ -39,146 +62,53 @@ describe("parallel", () => {
     });
 
     it("can transformData (parallel)", (done) => {
-        const timeoutPerBatch = 10;
-        const nbParallelTasks = 2;
-        const acc: AccParallelData[] = [];
+        const tasks = trackConcurrency();
+        const acc: number[] = [];
 
-        const source = createStream();
-        //first batch
-        source.push(1);
-        source.push(2);
-        //second
-        source.push(3);
-        source.push(4);
-        //third
-        source.push(5);
-        source.push(6);
-
-        source.push(null);
-
-        const start = Date.now();
-        source
-            .pipe(
-                transformData(
-                    (number: number) => {
-                        return delay(() => ({number, timestamp: Date.now()}), timeoutPerBatch);
-                    },
-                    {parallel: nbParallelTasks},
-                ),
-            )
-            .pipe(writeData((data: AccParallelData) => acc.push(data)))
+        createNumbers()
+            .pipe(transformData((number: number) => tasks.run(() => number, 10), {parallel: 2}))
+            .pipe(writeData((number: number) => acc.push(number)))
             .on("error", () => {
                 fail();
                 done();
             })
             .on("finish", () => {
-                deepStrictEqual(
-                    acc.map((v) => v.number),
-                    [1, 2, 3, 4, 5, 6],
-                );
-
-                // 2 tasks per batch with 10ms of timeout
-                const timeElapsed = acc[acc.length - 1].timestamp - start;
-                ok(timeElapsed < 60);
-                ok(timeElapsed > 29);
+                deepStrictEqual(acc, [1, 2, 3, 4, 5, 6]);
+                // Two tasks at once, never more
+                strictEqual(tasks.max(), 2);
                 done();
             });
     });
 
     it("can filterData (parallel)", (done) => {
-        const timeoutPerBatch = 10;
-        const nbParallelTasks = 2;
-        const acc: AccParallelData[] = [];
+        const tasks = trackConcurrency();
+        const acc: number[] = [];
 
-        const source = createStream();
-        //first batch
-        source.push(1);
-        source.push(2);
-        //second
-        source.push(3);
-        source.push(4);
-        //third
-        source.push(5);
-        source.push(6);
-
-        source.push(null);
-
-        const start = Date.now();
-        let last: number;
-        source
-            .pipe(
-                filterData(
-                    (number: number) => {
-                        return delay(() => {
-                            last = Date.now();
-                            return number < 5;
-                        }, timeoutPerBatch);
-                    },
-                    {parallel: nbParallelTasks},
-                ),
-            )
-            .pipe(
-                transformData((number) => {
-                    return {number, timestamp: Date.now()};
-                }),
-            )
-            .pipe(writeData((data: AccParallelData) => acc.push(data)))
+        createNumbers()
+            .pipe(filterData((number: number) => tasks.run(() => number < 5, 10), {parallel: 2}))
+            .pipe(writeData((number: number) => acc.push(number)))
             .on("error", () => {
                 fail();
                 done();
             })
             .on("finish", () => {
-                deepStrictEqual(
-                    acc.map((v) => v.number),
-                    [1, 2, 3, 4],
-                );
-
-                // 2 tasks per batch with 10ms of timeout
-                const timeElapsed = last - start;
-                ok(timeElapsed < 60);
-                ok(timeElapsed > 29);
+                deepStrictEqual(acc, [1, 2, 3, 4]);
+                // Two tasks at once, never more
+                strictEqual(tasks.max(), 2);
                 done();
             });
     });
 
     it("can writeData (parallel)", (done) => {
-        const timeoutPerBatch = 10;
-        const nbParallelTasks = 2;
-        const acc: AccParallelData[] = [];
+        const tasks = trackConcurrency();
+        const acc: number[] = [];
 
-        const source = createStream();
-        //first batch
-        source.push(1);
-        source.push(2);
-        //second
-        source.push(3);
-        source.push(4);
-        //third
-        source.push(5);
-        source.push(6);
-
-        source.push(null);
-
-        const start = Date.now();
-        source
-            .pipe(
-                writeData(
-                    (number: number) => {
-                        return delay(() => acc.push({number, timestamp: Date.now()}), timeoutPerBatch);
-                    },
-                    {parallel: nbParallelTasks},
-                ),
-            )
+        createNumbers()
+            .pipe(writeData((number: number) => tasks.run(() => acc.push(number), 10), {parallel: 2}))
             .on("finish", () => {
-                deepStrictEqual(
-                    acc.map((v) => v.number),
-                    [1, 2, 3, 4, 5, 6],
-                );
-
-                // 2 tasks per batch with 10ms of timeout
-                const timeElapsed = acc[acc.length - 1].timestamp - start;
-                ok(timeElapsed < 60);
-                ok(timeElapsed >= 29);
+                deepStrictEqual(acc, [1, 2, 3, 4, 5, 6]);
+                // Two tasks at once, never more
+                strictEqual(tasks.max(), 2);
                 done();
             });
     });
