@@ -5,15 +5,22 @@ import {isReadableStream} from "./isReadableStream.ts";
 import {isWritableStream} from "./isWriteableStream.ts";
 import {AnyStream} from "../types.ts";
 
-// The chain can finish with its last stream only if that one emits finish once ended:
-// a stream of the old API does not, and pipe never ends process.stdout or process.stderr
+type FinishState = {_writableState?: unknown; writableFinished?: unknown; finished?: unknown};
+
+// The chain can finish with its last stream only if that one emits finish once ended, as a Writable or an http
+// response do: a stream of the old API does not, and pipe never ends process.stdout or process.stderr
 export function finishesOnceEnded(stream: AnyStream) {
+    const state = stream as FinishState;
     const candidate = stream as unknown;
-    return (
-        (stream as {_writableState?: unknown})._writableState !== undefined &&
-        candidate !== process.stdout &&
-        candidate !== process.stderr
-    );
+    // One property per Node version: writableFinished from Node 12.9, _writableState or finished before.
+    // Stryker runs on recent versions only, where any of them is enough
+    // Stryker disable all: see above
+    const emitsFinish =
+        state._writableState !== undefined ||
+        typeof state.writableFinished === "boolean" ||
+        typeof state.finished === "boolean";
+    // Stryker restore all
+    return emitsFinish && candidate !== process.stdout && candidate !== process.stderr;
 }
 
 export function wrapStreams(streams: AnyStream[], options: TransformOptions = {}) {

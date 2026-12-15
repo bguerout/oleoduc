@@ -1,5 +1,7 @@
 import {deepStrictEqual, fail, notStrictEqual, ok, strictEqual, throws} from "assert";
 import {PassThrough, Stream, Transform, Writable} from "stream";
+import {IncomingMessage, ServerResponse} from "http";
+import {Socket} from "net";
 import {createSlowStream, createStream, delay, streamArray} from "./testUtils.ts";
 import {isReadableStream} from "../src/utils/isReadableStream.ts";
 import {finishesOnceEnded} from "../src/utils/wrapStreams.ts";
@@ -372,6 +374,44 @@ describe("pipeStreams", () => {
             [finishesOnceEnded(process.stdout), finishesOnceEnded(process.stderr), finishesOnceEnded(new Writable())],
             [false, false, true],
         );
+    });
+
+    it("should not finish once its first stream has failed when its last one is only writable", async () => {
+        const chain = pipeStreams(
+            failOnB(),
+            writeData(() => {}),
+        );
+        const events: string[] = [];
+        chain.on("error", () => events.push("error"));
+        chain.on("finish", () => events.push("finish"));
+        chain.on("close", () => events.push("close"));
+
+        ["a", "b", "c"].forEach((data) => chain.write(data));
+        chain.end();
+        await delay(() => {}, 50);
+
+        deepStrictEqual(events, ["error", "close"]);
+    });
+
+    it("should not finish once its first stream has failed when its last one is readable", async () => {
+        const chain = pipeStreams(failOnB(), new PassThrough({objectMode: true}));
+        const events: string[] = [];
+        chain.on("error", () => events.push("error"));
+        chain.on("finish", () => events.push("finish"));
+        chain.on("close", () => events.push("close"));
+
+        chain.resume();
+        ["a", "b", "c"].forEach((data) => chain.write(data));
+        chain.end();
+        await delay(() => {}, 50);
+
+        deepStrictEqual(events, ["error", "close"]);
+    });
+
+    it("should wait for an http response given last to finish", () => {
+        const response = new ServerResponse(new IncomingMessage(new Socket()));
+
+        strictEqual(finishesOnceEnded(response), true);
     });
 
     it("should emit the error of its last stream when it is only writable", async () => {

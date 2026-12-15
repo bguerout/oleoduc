@@ -15,6 +15,7 @@ export class WritableChain extends Writable {
     private output: Writable;
     private outputClosed = false;
     private closeEmitted = false;
+    private failed = false;
 
     constructor(input: Writable, output: Writable, options: WritableOptions) {
         super(options);
@@ -34,6 +35,11 @@ export class WritableChain extends Writable {
         });
     }
     emit(event: string | symbol, ...args: unknown[]) {
+        // A chain whose stream has failed has not delivered every chunk: it never finishes
+        if (event === "finish" && this.failed) {
+            // Stryker disable next-line BooleanLiteral: nothing reads what emit returns for finish
+            return false;
+        }
         // close comes either from the output or from autoDestroy: emit it once
         if (event === "close") {
             if (this.closeEmitted) {
@@ -45,6 +51,7 @@ export class WritableChain extends Writable {
         return super.emit(event, ...args);
     }
     fail(error: Error) {
+        this.failed = true;
         this.emit("error", error);
         // A chain whose stream has failed may never finish: close once its last stream has finished or closed
         finishAfter(this.output, this.outputClosed, () => this.emit("close"));

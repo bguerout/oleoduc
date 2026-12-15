@@ -13,6 +13,7 @@ export class Duplexer extends Duplex {
     private output: Readable;
     private outputClosed = false;
     private closeEmitted = false;
+    private failed = false;
 
     constructor(input: Writable, output: Readable, options: DuplexOptions) {
         super(options);
@@ -37,6 +38,11 @@ export class Duplexer extends Duplex {
         });
     }
     emit(event: string | symbol, ...args: unknown[]) {
+        // A chain whose stream has failed has not delivered every chunk: it never finishes
+        if (event === "finish" && this.failed) {
+            // Stryker disable next-line BooleanLiteral: nothing reads what emit returns for finish
+            return false;
+        }
         // close comes either from the output or from autoDestroy: emit it once
         if (event === "close") {
             if (this.closeEmitted) {
@@ -48,6 +54,7 @@ export class Duplexer extends Duplex {
         return super.emit(event, ...args);
     }
     fail(error: Error) {
+        this.failed = true;
         this.emit("error", error);
         // A chain whose stream has failed will never finish: close once its output has been read
         this.once("end", () => this.emit("close"));
