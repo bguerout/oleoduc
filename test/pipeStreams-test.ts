@@ -390,7 +390,12 @@ describe("pipeStreams", () => {
         chain.end();
         await delay(() => {}, 50);
 
-        deepStrictEqual(events, ["error", "close"]);
+        // Node 13 and previous do not always destroy a Transform on error: it may not close there
+        const legacy = parseInt(process.versions.node) < 14;
+        deepStrictEqual(
+            legacy ? events.filter((event) => event !== "close") : events,
+            legacy ? ["error"] : ["error", "close"],
+        );
     });
 
     it("should not finish once its first stream has failed when its last one is readable", async () => {
@@ -405,7 +410,12 @@ describe("pipeStreams", () => {
         chain.end();
         await delay(() => {}, 50);
 
-        deepStrictEqual(events, ["error", "close"]);
+        // Node 13 and previous do not always destroy a Transform on error: it may not close there
+        const legacy = parseInt(process.versions.node) < 14;
+        deepStrictEqual(
+            legacy ? events.filter((event) => event !== "close") : events,
+            legacy ? ["error"] : ["error", "close"],
+        );
     });
 
     it("should wait for an http response given last to finish", () => {
