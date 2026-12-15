@@ -1,6 +1,6 @@
 import {deepStrictEqual, fail, strictEqual, ok} from "assert";
-import {createStream, delay} from "./testUtils.ts";
-import {transformIntoCSV, writeData} from "../src/index.ts";
+import {createStream, delay, streamArray} from "./testUtils.ts";
+import {oleoduc, transformIntoCSV, TransformIntoCSVOptions, writeData} from "../src/index.ts";
 
 type FullNameParams = {firstName: string; lastName: string};
 
@@ -24,14 +24,14 @@ describe("transformIntoCSV", () => {
             });
     });
 
-    it("should transform object with mapper", (done) => {
+    it("should transform object with mapper (without escaping)", (done) => {
         const source = createStream();
         source.push({firstName: "Robert", lastName: "Hue"});
         source.push(null);
 
         const csv: string[] = [];
         source
-            .pipe(transformIntoCSV({mapper: (v) => `"${v}"`}))
+            .pipe(transformIntoCSV({mapper: (v) => `"${v}"`, escape: false}))
             .pipe(
                 writeData((line: string) => {
                     csv.push(line);
@@ -161,5 +161,57 @@ describe("transformIntoCSV", () => {
                 fail();
                 done();
             });
+    });
+
+    async function toCSV(
+        items: Record<string, unknown>[],
+        options: TransformIntoCSVOptions<Record<string, unknown>> = {},
+    ) {
+        let csv = "";
+        await oleoduc(
+            streamArray(items),
+            transformIntoCSV(options),
+            writeData((line: string) => {
+                csv += line;
+            }),
+        );
+        return csv;
+    }
+
+    it("should quote a value holding the separator", async () => {
+        strictEqual(await toCSV([{name: "Dupont; Jean", city: "Paris"}]), 'name;city\n"Dupont; Jean";Paris\n');
+    });
+
+    it("should quote a value holding a quote, and double the quote", async () => {
+        strictEqual(await toCSV([{note: 'il a dit "oui"'}]), 'note\n"il a dit ""oui"""\n');
+    });
+
+    it("should quote a value holding a line break", async () => {
+        strictEqual(await toCSV([{a: "1 rue\n2e étage", b: "x\ry"}]), 'a;b\n"1 rue\n2e étage";"x\ry"\n');
+    });
+
+    it("should quote a column name holding the separator", async () => {
+        strictEqual(await toCSV([{"Nom; prénom": "Jean"}]), '"Nom; prénom"\nJean\n');
+    });
+
+    it("should quote according to the separator given", async () => {
+        strictEqual(await toCSV([{a: "x|y", b: "x;y"}], {separator: "|"}), 'a|b\n"x|y"|x;y\n');
+        strictEqual(await toCSV([{a: "x|y", b: "x||y"}], {separator: "||"}), 'a||b\nx|y||"x||y"\n');
+    });
+
+    it("should escape the value returned by the mapper", async () => {
+        strictEqual(await toCSV([{a: "x"}], {mapper: (v) => `${v};${v}`}), '"a;a"\n"x;x"\n');
+        strictEqual(await toCSV([{a: "x"}], {mapper: (v) => `"${v}"`}), '"""a"""\n"""x"""\n');
+    });
+
+    it("should write a number, an empty string, null and undefined as before", async () => {
+        strictEqual(await toCSV([{a: 0, b: 1.5, c: "", d: null, e: undefined}]), "a;b;c;d;e\n0;1.5;;;\n");
+    });
+
+    it("should not escape anything when escape is false", async () => {
+        strictEqual(
+            await toCSV([{name: "Dupont; Jean", note: 'dit "oui"', d: null}], {escape: false}),
+            'name;note;d\nDupont; Jean;dit "oui";\n',
+        );
     });
 });

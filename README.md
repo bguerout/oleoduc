@@ -561,23 +561,30 @@ await oleoduc(
 
 Allows data to be streamed as if it were a csv
 
+A cell holding the separator, a double quote or a line break is enclosed in double quotes, and its double quotes are
+doubled ([RFC 4180](https://www.rfc-editor.org/rfc/rfc4180)). The column names follow the same rule. Lines end with `\n`.
+
 #### Parameters
 
 - `options`:
     - `separator`: The separator between columns (default : `;`)
     - `columns`: An object to map each column (default: the keys of the object)
-    - `mapper`: A function with signature `function(value)` that must return the value of the current cell
+    - `mapper`: A function with signature `function(value)` that must return the value of the current cell. The
+      value it returns is escaped: it must not add double quotes itself
+    - `escape`: Set it to `false` to write the cells as they are, without escaping them (default: `true`)
+    - `bom`: Set it to `true` to start the output with a byte order mark, for spreadsheets that need one to read
+      UTF-8 (default: `false`)
 
 #### Examples
 
-Stream data as if it where a csv
+Stream data as if it were a csv
 
 ```js
 const { oleoduc, transformIntoCSV } = require("oleoduc");
 const { Readable } = require("stream");
 const { createWriteStream } = require("fs");
 
-const source = Readable.from([{ firstname: "John", lastname: "Doe" }, { firstname: "Robert", lastname: "Hue" }]);
+const source = Readable.from([{ firstName: "John", lastName: "Doe" }, { firstName: "Robert", lastName: "Hue; Jr" }]);
 
 await oleoduc(
   source,
@@ -587,26 +594,26 @@ await oleoduc(
 
 // --> Output CSV file
 `
-firstName;lastname
+firstName;lastName
 John;Doe
-Robert;Hue
+Robert;"Hue; Jr"
 `
 ```
 
-Stream data as if it where a csv with options
+Stream data as if it were a csv with options
 
 ```js
 const { oleoduc, transformIntoCSV } = require("oleoduc");
 const { Readable } = require("stream");
 const { createWriteStream } = require("fs");
 
-const source = Readable.from([{ firstname: "John", lastname: "Doe" }, { firstname: "Robert", lastname: "Hue" }]);
+const source = Readable.from([{ firstName: "John", lastName: "Doe" }, { firstName: "Robert", lastName: "Hue" }]);
 
 await oleoduc(
   source,
   transformIntoCSV({
-    sepatator: "|",
-    mapper: (v) => `"${v || ''}"`,//Values will be enclosed in double quotes
+    separator: "|",
+    mapper: (v) => String(v).toUpperCase(),
     columns: {
       fullname: (data) => `${data.firstName} ${data.lastName}`,
       date: () => new Date().toISOString(),
@@ -617,9 +624,9 @@ await oleoduc(
 
 // --> Output CSV file
 `
-fullname|date
-John Doe|2021-03-12T21:34:13.085Z
-Robert Hue|2021-03-12T21:34:13.085Z
+FULLNAME|DATE
+JOHN DOE|2021-03-12T21:34:13.085Z
+ROBERT HUE|2021-03-12T21:34:13.085Z
 `
 ```
 

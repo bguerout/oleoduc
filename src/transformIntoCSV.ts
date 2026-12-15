@@ -5,6 +5,7 @@ export type TransformIntoCSVOptions<TInput> = TransformOptions & {
     bom?: boolean;
     mapper?: ValueMapper;
     separator?: string;
+    escape?: boolean;
 };
 type AllowedCSVType = string | number;
 type ValueMapper = (value: AllowedCSVType) => AllowedCSVType;
@@ -16,11 +17,27 @@ export function transformIntoCSV<TInput extends Record<string, unknown>>(
     const separator = options.separator || ";";
     const columns = options.columns;
     const mapper: ValueMapper = options.mapper || ((v) => v);
+    const escape = options.escape !== false;
+
+    // A cell holding the separator, a quote or a line break is quoted, its quotes doubled (RFC 4180)
+    function toCell(value: AllowedCSVType | null | undefined) {
+        if (value === null || value === undefined) {
+            return "";
+        }
+        const text = String(value);
+        if (!escape || (!text.includes(separator) && !/["\r\n]/.test(text))) {
+            return text;
+        }
+        return `"${text.replace(/"/g, '""')}"`;
+    }
+
+    function toLine(values: AllowedCSVType[]) {
+        // The value returned by the mapper is escaped: it is the content of the cell
+        return values.map((value) => toCell(mapper(value))).join(separator);
+    }
 
     function generateColumnNames(chunk: TInput) {
-        return Object.keys(columns || chunk)
-            .map(mapper)
-            .join(separator);
+        return toLine(Object.keys(columns || chunk));
     }
 
     async function generateColumnValues(chunk: TInput) {
@@ -32,7 +49,7 @@ export function transformIntoCSV<TInput extends Record<string, unknown>>(
             values = await Promise.all(columnNames.map((name) => columns[name](chunk)));
         }
 
-        return values.map(mapper).join(separator);
+        return toLine(values);
     }
 
     let lines = 0;
