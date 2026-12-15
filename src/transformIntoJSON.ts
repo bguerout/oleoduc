@@ -7,23 +7,26 @@ export type TransformIntoJSONOptions = TransformOptions & {
 const DEFAULT_ARRAY_PROPERTY_NAME = "items";
 
 export function transformIntoJSON<TInput>(options: TransformIntoJSONOptions = {}): Transform {
+    const shouldWrap = options.arrayWrapper || options.arrayPropertyName;
     let chunksSent = 0;
+
+    function openArray() {
+        if (!shouldWrap) {
+            return "[";
+        }
+        // The wrapper as JSON.stringify gives it, without its closing brace, never modified
+        const wrapper = JSON.stringify(options.arrayWrapper || {});
+        const value = wrapper.substring(0, wrapper.length - 1);
+        const comma = value === "{" ? "" : ",";
+        return `${value}${comma}"${options.arrayPropertyName || DEFAULT_ARRAY_PROPERTY_NAME}":[`;
+    }
+
     return new Transform({
         readableObjectMode: false,
         writableObjectMode: true,
         transform: function (chunk: TInput, encoding, callback) {
-            const shouldWrap = options.arrayWrapper || options.arrayPropertyName;
             if (chunksSent === 0) {
-                if (shouldWrap) {
-                    // The wrapper without its closing brace, followed by a comma when it has properties
-                    let value = JSON.stringify(options.arrayWrapper || {});
-                    value = value.substring(0, value.length - 1);
-                    const comma = value === "{" ? "" : ",";
-                    value += String(`${comma}"${options.arrayPropertyName || DEFAULT_ARRAY_PROPERTY_NAME}":[`);
-                    this.push(value);
-                } else {
-                    this.push("[");
-                }
+                this.push(openArray());
             }
 
             if (chunksSent++ > 0) {
@@ -34,24 +37,15 @@ export function transformIntoJSON<TInput>(options: TransformIntoJSONOptions = {}
             callback();
         },
         flush: function (callback) {
-            const shouldWrap = options.arrayWrapper || options.arrayPropertyName;
-
             if (chunksSent === 0) {
                 //nothing sent
-                if (shouldWrap) {
-                    // A copy: the wrapper given in the options can be reused by another stream
-                    const value = {...options.arrayWrapper};
-                    value[options.arrayPropertyName || DEFAULT_ARRAY_PROPERTY_NAME] = [];
-                    this.push(JSON.stringify(value));
-                } else {
-                    this.push("[]");
-                }
-            } else {
-                //Close json properly
-                this.push("]");
-                if (shouldWrap) {
-                    this.push("}");
-                }
+                this.push(openArray());
+            }
+
+            //Close json properly
+            this.push("]");
+            if (shouldWrap) {
+                this.push("}");
             }
             return callback();
         },

@@ -155,4 +155,23 @@ describe("transformIntoJSON", () => {
         );
         deepStrictEqual(json, '{"total":1,"items":[{"a":1}]}');
     });
+
+    it("should serialize the arrayWrapper the same way whether the stream is empty or not", async () => {
+        class Wrapper {
+            total = 1;
+            internal = "hidden";
+            toJSON() {
+                return {total: this.total};
+            }
+        }
+
+        deepStrictEqual(await toJSON([], {arrayWrapper: new Wrapper() as unknown as Record<string, unknown>}), {
+            total: 1,
+            items: [],
+        });
+        deepStrictEqual(await toJSON([{a: 1}], {arrayWrapper: new Wrapper() as unknown as Record<string, unknown>}), {
+            total: 1,
+            items: [{a: 1}],
+        });
+    });
 });

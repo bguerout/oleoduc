@@ -13,7 +13,12 @@ export async function* toAsyncIterator(stream: NodeJS.ReadableStream) {
         stream = new Readable().wrap(stream);
     }
 
-    let ended = hasEnded(stream);
+    if (hasEnded(stream)) {
+        // Listening to a stream that never emits "end" again would leak its listeners
+        return;
+    }
+
+    let ended = false;
     const onEnded = new Promise<void>((res, rej) => {
         stream.once("error", rej);
         stream.once("end", () => {

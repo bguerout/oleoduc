@@ -117,4 +117,22 @@ describe("toAsyncIterator", () => {
 
         deepStrictEqual(chunks, []);
     });
+
+    it("should not listen to a stream that has already ended", async () => {
+        const readable = createStream();
+        readable.push(null);
+        readable.resume();
+        await new Promise((resolve) => readable.on("end", resolve));
+        const errorListeners = readable.listenerCount("error");
+        const endListeners = readable.listenerCount("end");
+
+        for await (const chunk of toAsyncIterator(readable)) {
+            fail(String(chunk));
+        }
+
+        deepStrictEqual(
+            [readable.listenerCount("error"), readable.listenerCount("end")],
+            [errorListeners, endListeners],
+        );
+    });
 });

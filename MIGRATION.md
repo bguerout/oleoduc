@@ -77,7 +77,7 @@ A chain whose first stream is writable and last stream only writable, such as `p
 | Change | What to do |
 |---|---|
 | An empty `arrayWrapper` (`{}`) gives valid JSON (`{"items":[...]}`). It gave `{,"items":[...]}` | Nothing. |
-| The `arrayWrapper` given in the options is no longer modified at the end of an empty stream. Reused for another stream, it gave a duplicated property (`{"total":1,"items":[],"items":[...]}`) | Nothing, unless you read the `items` property added to your wrapper: read the JSON produced instead. |
+| The `arrayWrapper` given in the options is no longer modified at the end of an empty stream. Reused for another stream, it gave a duplicated property (`{"total":1,"items":[],"items":[...]}`). On an empty stream, the wrapper is serialized as on a non-empty one: its `toJSON` method is honored, and the array property is no longer missing from what it returns | Nothing, unless you read the `items` property added to your wrapper: read the JSON produced instead. |
 
 ## writeData
 
@@ -90,3 +90,4 @@ A chain whose first stream is writable and last stream only writable, such as `p
 | Change | What to do |
 |---|---|
 | On a binary stream (`objectMode: false`), each iteration yields the data buffered so far instead of a single byte (a 1 KB chunk gave 1024 one-byte Buffers, now a single Buffer) | If your loop expected one byte per iteration, iterate over the bytes of each chunk (`for (const byte of chunk)`). Object streams still yield one object per iteration. |
+| Iterating over a stream that has already ended stops at once. The loop waited forever for an `end` event already emitted | Nothing. |
