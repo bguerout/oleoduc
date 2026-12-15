@@ -1,5 +1,7 @@
-import {deepStrictEqual, fail, strictEqual} from "assert";
-import {PassThrough, Stream, Transform, pipeline} from "stream";
+import assert, {deepStrictEqual, fail, ok, strictEqual} from "assert";
+import {PassThrough, Readable, Stream, Transform, Writable, pipeline} from "stream";
+import {createServer, get} from "http";
+import {AddressInfo} from "net";
 import {assertErrorMessage, createStream, delay, streamArray} from "./testUtils.ts";
 import {pipeStreams, oleoduc, transformData, writeData} from "../src/index.ts";
 
@@ -178,23 +180,283 @@ describe("oleoduc", () => {
         }
     });
 
-    it("should end the streams after one destroyed on error", async () => {
-        const last = writeData(() => {});
-        let finished = false;
-        last.on("finish", () => (finished = true));
+    it("should destroy every stream once one of them fails, the source included", async () => {
+        const source = createStream();
+        source.push("a");
+        const middle = new PassThrough({objectMode: true});
+        const failing = new Transform({
+            objectMode: true,
+            transform: (chunk, encoding, callback) => callback(new Error("boom")),
+        });
+        const last = writeData(() => {}) as Writable;
+
+        await assert.rejects(oleoduc(source, middle, failing, last), {message: "boom"});
+
+        const streams: Array<Readable | Writable> = [source, middle, failing, last];
+        deepStrictEqual(
+            streams.map((s) => s.destroyed),
+            [true, true, true, true],
+        );
+    });
+
+    it("should give the error to the error listener of a stream after the one that fails", async () => {
+        const errors: string[] = [];
+        const last = new PassThrough({objectMode: true});
+        last.on("error", (e) => errors.push(e.message));
+        const source = new Readable({
+            objectMode: true,
+            read() {
+                this.destroy(new Error("boom"));
+            },
+        });
+
+        await assert.rejects(oleoduc(source, last), {message: "boom"});
+
+        deepStrictEqual(errors, ["boom"]);
+    });
+
+    it("should destroy a transformData given last when the source fails", async () => {
+        const source = createStream();
+        const last = transformData((data: string) => data);
+        let closed = false;
+        last.on("close", () => (closed = true));
+
+        const done = oleoduc(source, last);
+        source.destroy(new Error("boom"));
+
+        await assert.rejects(done, {message: "boom"});
+        await delay(() => {}, 10);
+        // parallel-transform has no destroyed property
+        strictEqual(closed, true);
+    });
+
+    it("should reject once the signal is aborted and destroy the streams", async () => {
+        const controller = new AbortController();
+        const source = createStream();
+        const last = writeData(() => {}) as Writable;
+
+        const done = oleoduc(source, last, {signal: controller.signal});
+        controller.abort();
+
+        await assert.rejects(done, {name: "AbortError"});
+        deepStrictEqual([source.destroyed, last.destroyed], [true, true]);
+    });
+
+    it("should reject once the signal is aborted when there is only one stream", async () => {
+        const controller = new AbortController();
+        const source = createStream();
+
+        const done = oleoduc(source, {signal: controller.signal});
+        controller.abort();
+
+        await assert.rejects(done, {name: "AbortError"});
+        strictEqual(source.destroyed, true);
+    });
+
+    it("should accept an async generator as a stage", async () => {
+        const written: string[] = [];
 
         await oleoduc(
-            streamArray(["a", "b", "c"]),
-            new Transform({
-                objectMode: true,
-                transform: (chunk: string, encoding, callback) =>
-                    chunk === "c" ? callback(new Error("boom")) : callback(null, chunk),
+            streamArray(["a", "b"]),
+            async function* (source: AsyncIterable<string>) {
+                for await (const chunk of source) {
+                    yield chunk.toUpperCase();
+                }
+            },
+            writeData((data: string) => {
+                written.push(data);
             }),
-            last,
-        ).catch((e) => assertErrorMessage(e, "boom"));
-        await delay(() => {}, 20);
+        );
 
-        strictEqual(finished, true);
+        deepStrictEqual(written, ["A", "B"]);
+    });
+
+    it("should leave process.stdout usable when it is given last", async () => {
+        await oleoduc(streamArray([]), process.stdout);
+        await oleoduc(streamArray([]), process.stdout);
+
+        strictEqual(process.stdout.destroyed, false);
+        strictEqual(process.stdout.writableEnded, false);
+    });
+
+    ["stdout", "stderr"].forEach((name) => {
+        it(`should write the chunks to process.${name} and leave it usable`, async () => {
+            const stdio = process[name as "stdout" | "stderr"];
+            const written: unknown[] = [];
+            const original = stdio.write;
+            stdio.write = ((chunk: unknown, callback: () => void) => {
+                written.push(chunk);
+                callback();
+                return true;
+            }) as typeof stdio.write;
+
+            try {
+                await oleoduc(streamArray(["a", "b"]), stdio);
+            } finally {
+                stdio.write = original;
+            }
+
+            deepStrictEqual(written, ["a", "b"]);
+        });
+
+        it(`should reject when process.${name} refuses a chunk`, async () => {
+            await assert.rejects(oleoduc(streamArray([1]), process[name as "stdout" | "stderr"]), {
+                code: "ERR_INVALID_ARG_TYPE",
+            });
+        });
+    });
+
+    it("should reject when the last stream closes before its end", async () => {
+        const last = new PassThrough({objectMode: true});
+
+        const done = oleoduc(createStream(), last);
+        last.destroy();
+
+        await assert.rejects(done, {code: "ERR_STREAM_PREMATURE_CLOSE"});
+    });
+
+    it("should reject when the only stream closes before its end", async () => {
+        const source = createStream();
+
+        const done = oleoduc(source);
+        source.destroy();
+
+        await assert.rejects(done, {code: "ERR_STREAM_PREMATURE_CLOSE"});
+    });
+
+    [
+        {description: "that has no writeHead", props: {headersSent: false}},
+        {description: "that has no headersSent", props: {writeHead: () => {}}},
+    ].forEach(({description, props}) => {
+        it(`should destroy a last stream ${description} when the chain fails, as pipeline does`, async () => {
+            const source = createStream();
+            const last = Object.assign(new Writable({write: (chunk, encoding, callback) => callback()}), props);
+
+            const done = oleoduc(source, last);
+            source.destroy(new Error("boom"));
+
+            await assert.rejects(done, {message: "boom"});
+            strictEqual(last.destroyed, true);
+        });
+    });
+
+    describe("with an http response given last", () => {
+        async function serve(handler: Parameters<typeof createServer>[1]) {
+            const server = createServer(handler);
+            await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+            const {port} = server.address() as AddressInfo;
+            const request = () =>
+                new Promise<{status?: number; body: string; error?: Error}>((resolve) => {
+                    get(`http://127.0.0.1:${port}`, (res) => {
+                        let body = "";
+                        res.on("data", (c) => (body += c));
+                        res.on("end", () => resolve({status: res.statusCode, body}));
+                        res.on("error", (error) => resolve({status: res.statusCode, body, error}));
+                        res.on("aborted", () => resolve({status: res.statusCode, body, error: new Error("aborted")}));
+                    }).on("error", (error) => resolve({body: "", error}));
+                });
+            return {request, close: () => server.close()};
+        }
+
+        it("should write the chunks and end the response", async () => {
+            const {request, close} = await serve(async (_req, res) => {
+                await oleoduc(streamArray(["a", "b"]), res);
+            });
+
+            const result = await request();
+            close();
+
+            deepStrictEqual([result.status, result.body], [200, "ab"]);
+        });
+
+        it("should leave the response to the caller when the chain fails before anything is sent", async () => {
+            const {request, close} = await serve(async (_req, res) => {
+                try {
+                    await oleoduc(
+                        streamArray(["a"]),
+                        transformData(() => {
+                            throw new Error("boom");
+                        }),
+                        res,
+                    );
+                } catch {
+                    res.statusCode = 500;
+                    res.end("failed");
+                }
+            });
+
+            const result = await request();
+            close();
+
+            deepStrictEqual([result.status, result.body], [500, "failed"]);
+        });
+
+        it("should not destroy the response once it is ended", async () => {
+            let destroyCalls = 0;
+            const {request, close} = await serve(async (_req, res) => {
+                const destroy = res.destroy.bind(res);
+                res.destroy = (error) => {
+                    destroyCalls++;
+                    return destroy(error);
+                };
+                await oleoduc(streamArray(["a"]), res);
+                await delay(() => {}, 20);
+            });
+
+            await request();
+            await delay(() => {}, 50);
+            close();
+
+            strictEqual(destroyCalls, 0);
+        });
+
+        it("should reject when the response refuses a chunk", async () => {
+            let error: unknown;
+            const {request, close} = await serve(async (_req, res) => {
+                error = await oleoduc(streamArray([1]), res).catch((e) => e);
+                res.statusCode = 500;
+                res.end();
+            });
+
+            await request();
+            close();
+
+            strictEqual((error as {code: string}).code, "ERR_INVALID_ARG_TYPE");
+        });
+
+        it("should reject when the client leaves before the end of the response", async () => {
+            let outcome!: (error: unknown) => void;
+            const error = new Promise((resolve) => (outcome = resolve));
+            const server = createServer(async (_req, res) => {
+                const source = createStream();
+                source.push("a");
+                outcome(await oleoduc(source, res).catch((e) => e));
+            });
+            await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+            const {port} = server.address() as AddressInfo;
+
+            get(`http://127.0.0.1:${port}`, (res) => res.once("data", () => res.destroy())).on("error", () => {});
+            const result = await error;
+            server.close();
+
+            strictEqual((result as {code: string}).code, "ERR_STREAM_PREMATURE_CLOSE");
+        });
+
+        it("should abort the response when the chain fails once a chunk is sent", async () => {
+            // the source never ends: the failure comes from the signal
+            const {request, close} = await serve(async (_req, res) => {
+                const controller = new AbortController();
+                const source = createStream();
+                source.push("a");
+                setTimeout(() => controller.abort(), 20);
+                await oleoduc(source, res, {signal: controller.signal}).catch(() => {});
+            });
+
+            const result = await request();
+            close();
+
+            ok(result.error, "the client must see the response as incomplete");
+        });
     });
 
     it("should resolve once every write of a pipeStreams given last is done", async () => {

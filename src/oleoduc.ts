@@ -1,29 +1,42 @@
-import {TransformOptions} from "stream";
+import {Readable, addAbortSignal} from "stream";
+import {finished, pipeline} from "stream/promises";
 import {parseArgs} from "./utils/parseArgs.ts";
 import {AnyStream, PipeableStreams} from "./types.ts";
-import {wrapStreams} from "./utils/wrapStreams.ts";
-import {pipeStreamsTogether} from "./utils/pipeStreamsTogether.ts";
+import {shieldLast} from "./utils/shieldLast.ts";
 
-export type OleoducOptions = TransformOptions;
+export type OleoducOptions = {signal?: AbortSignal};
+
+// A function given a stage receives the data of the previous one and returns the data for the next one
+export type OleoducStage = {
+    bivarianceHack(source: AsyncIterable<unknown>): AsyncIterable<unknown> | Promise<unknown>;
+}["bivarianceHack"];
+
+type OleoducStreams = PipeableStreams<
+    NodeJS.ReadableStream,
+    NodeJS.WritableStream | OleoducStage,
+    OleoducOptions,
+    NodeJS.ReadWriteStream | OleoducStage
+>;
 
 export function oleoduc(
-    ...args: PipeableStreams<NodeJS.ReadableStream, NodeJS.WritableStream, OleoducOptions>
+    ...args: OleoducStreams | [first: NodeJS.ReadableStream, options: OleoducOptions]
 ): Promise<void> {
-    const {params: streams, options} = parseArgs<AnyStream, OleoducOptions>(args);
+    const {params: stages, options} = parseArgs<AnyStream | OleoducStage, OleoducOptions>(args);
+    // pipeline would read the other options of parseArgs (end...): only the signal is given
+    const {signal} = options;
 
-    // Stryker disable next-line ConditionalExpression,BlockStatement: wrapStreams throws the same error
-    if (streams.length === 0) {
+    // Stryker disable next-line ConditionalExpression,BlockStatement: pipeline throws its own error
+    if (stages.length === 0) {
         throw new Error("You must provide at least one stream");
     }
 
-    const {wrapper, last} = wrapStreams(streams, options);
-    pipeStreamsTogether(streams, wrapper);
+    if (stages.length === 1) {
+        const stream = stages[0] as NodeJS.ReadableStream;
+        return finished(signal ? addAbortSignal(signal, stream as Readable) : stream);
+    }
 
-    return new Promise((resolve, reject) => {
-        wrapper.on("error", (e) => reject(e));
-        // A stream created with emitClose: false, or one of the readable-stream package 2.x (parallel-transform),
-        // never closes once it has finished
-        last.on("finish", resolve);
-        last.on("close", resolve);
-    });
+    stages[stages.length - 1] = shieldLast(stages[stages.length - 1]);
+
+    // The typings of pipeline know nothing of the functions it accepts as stages
+    return pipeline(stages as unknown as AnyStream[], {signal});
 }

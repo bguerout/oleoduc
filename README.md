@@ -378,19 +378,30 @@ await oleoduc(
 
 ## oleoduc(...streams, [options])
 
-Pipe streams together and returns a promisified stream.
+Pipe streams together and returns a promise, resolved once the last stream has finished.
 
-It is same as nodejs
-core [pipeline](https://nodejs.org/api/stream.html#stream_stream_pipeline_source_transforms_destination_callback) 
-but with better error handling.
+It is built on nodejs
+[stream.promises.pipeline](https://nodejs.org/api/stream.html#streampipelinesource-transforms-destination-options):
+when a stream fails, the promise rejects with its error and every stream of the chain is destroyed, the source included
+(a file, a database cursor). Do not reuse a stream after a failure.
+
+The promise also rejects with `ERR_STREAM_PREMATURE_CLOSE` when the last stream closes before its end (a client that
+cuts a download).
 
 #### Parameters
 
-- `streams`: A list of streams to pipe together
+- `streams`: A list of streams to pipe together. A stage can also be an async generator function, which receives the
+  data of the previous stage and yields the data of the next one.
 - `options`:
-    - `promisify`: Make returned stream also a promise (default: `true`)
-    - `*`: The rest of the options is passed
-      to [stream.Transform](https://nodejs.org/api/stream.html#stream_class_stream_transform)
+    - `signal`: An `AbortSignal`: once aborted, every stream is destroyed and the promise rejects with an `AbortError`
+
+Stream options (`objectMode`, `highWaterMark`...) are set on each stream, not on `oleoduc`.
+
+When the last stream is `process.stdout` or `process.stderr`, it is written to but not ended.
+
+When the last stream is an http response, a chain that fails before anything is sent leaves it untouched, so that
+you can answer an error (a 500). Once something is sent, the response is destroyed, which tells the client that its body
+is incomplete.
 
 #### Examples
 
@@ -417,6 +428,37 @@ try {
 } catch (e) {
   //Handle error
 }
+```
+
+Stop a chain
+
+```js
+const { oleoduc, writeData } = require("oleoduc");
+
+const controller = new AbortController();
+setTimeout(() => controller.abort(), 1000);
+
+await oleoduc(
+  source,
+  writeData((obj) => console.log(obj)),
+  { signal: controller.signal }
+); // rejects with an AbortError once aborted
+```
+
+Use an async generator as a stage
+
+```js
+const { oleoduc, writeData } = require("oleoduc");
+
+await oleoduc(
+  source,
+  async function* (data) {
+    for await (const obj of data) {
+      yield obj.name;
+    }
+  },
+  writeData((name) => console.log(name))
+);
 ```
 
 ## pipeStreams(...streams, [options])

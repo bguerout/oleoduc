@@ -15,6 +15,17 @@ Each change below comes with what to do to keep your code working.
 |---|---|
 | When destroyed with an error, the stream emits it once `destroy()` has returned, as a native stream does, instead of during the call | Nothing if you listen to `error`. Code that reads a state set by its `error` listener right after calling `destroy(err)` must wait for the event instead. |
 
+## oleoduc
+
+| Change | What to do |
+|---|---|
+| A failing chain destroys every stream, the source included (a file, a database cursor). A stream after the failing one gets the error on its own `error` listener | Do not reuse a stream after a failure. |
+| Rejects with `ERR_STREAM_PREMATURE_CLOSE` when its last stream closes before its end (a client that cuts a download); it used to resolve | To keep resolving: `catch (e) { if (e.code !== "ERR_STREAM_PREMATURE_CLOSE") throw e; }` |
+| Only takes `{signal}` as options; `promisify` and the stream options (`objectMode`, `highWaterMark`...) were never used on the streams you gave | Set `objectMode` and `highWaterMark` on the streams themselves (`transformData(fn, {highWaterMark})`). |
+| An http response given last is left to the caller when the chain fails before anything is sent, and is aborted once something is sent. It used to end with a 200, as if complete | In the `catch`, answer the error if the response has not started (`if (!res.headersSent) { res.statusCode = 500; res.end(); }`). |
+| `process.stdout` or `process.stderr` given last is written to, no longer ended: `oleoduc` never resolved with it | Nothing. |
+| New: the `signal` option, and async generator functions as stages | |
+
 # Migrating from 0.9.x to 0.10.0
 
 Each change below comes with what to do to keep your code working.
