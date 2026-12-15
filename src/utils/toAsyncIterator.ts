@@ -53,6 +53,6 @@ type EndState = {readableEnded?: boolean; _readableState?: {endEmitted?: boolean
 // A stream that has already ended never emits "end" again
 function hasEnded(stream: NodeJS.ReadableStream) {
     const state = stream as unknown as EndState;
-    // readableEnded is missing before Node 12.9
+    // readableEnded is missing on a stream of the readable-stream package 2.x, as the ones of parallel-transform
     return Boolean(state.readableEnded || (state._readableState && state._readableState.endEmitted));
 }

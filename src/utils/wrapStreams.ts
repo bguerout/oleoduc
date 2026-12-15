@@ -12,8 +12,8 @@ type FinishState = {_writableState?: unknown; writableFinished?: unknown; finish
 export function finishesOnceEnded(stream: AnyStream) {
     const state = stream as FinishState;
     const candidate = stream as unknown;
-    // One property per Node version: writableFinished from Node 12.9, _writableState or finished before.
-    // Stryker runs on recent versions only, where any of them is enough
+    // A core stream has writableFinished; a stream of the readable-stream package 2.x (the one parallel-transform
+    // uses) only has _writableState. No test builds a writable-only stream of that package, where any of them is enough
     // Stryker disable all: see above
     const emitsFinish =
         state._writableState !== undefined ||
