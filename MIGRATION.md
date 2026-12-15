@@ -83,6 +83,7 @@ A chain whose first stream is writable and last stream only writable, such as `p
 
 | Change | What to do |
 |---|---|
+| `destroy(error)` emits the error, then `close`. It emitted only `close`: `oleoduc` resolved as if every write had been done. On Node 14 and later, a write after `end()` now emits `error` too, as a native `Writable` does (Node 13 and previous already did) | Nothing, unless you destroyed it with an error on purpose to stop without failing: call `destroy()` without error. Listen for `error` if you may write after `end()`. |
 | With `parallel`, a new write starts as soon as any running write ends, instead of waiting for the oldest one: writes still never exceed `parallel` at the same time | Nothing, unless your callback relied on a write starting only after every older write had ended: then use `parallel: 1`. |
 
 ## Iterating with `for await` (pipeStreams, mergeStreams)
@@ -91,3 +92,4 @@ A chain whose first stream is writable and last stream only writable, such as `p
 |---|---|
 | On a binary stream (`objectMode: false`), each iteration yields the data buffered so far instead of a single byte (a 1 KB chunk gave 1024 one-byte Buffers, now a single Buffer) | If your loop expected one byte per iteration, iterate over the bytes of each chunk (`for (const byte of chunk)`). Object streams still yield one object per iteration. |
 | Iterating over a stream that has already ended stops at once. The loop waited forever for an `end` event already emitted | Nothing. |
+| Leaving the loop before the end of the stream (`break`, `return`, an error thrown in the loop or by the stream) destroys the stream iterated, as the native iterator of a Node.js stream does. It was left open. Only the stream iterated is destroyed: the streams before it in a `pipeStreams` chain, or merged by `mergeStreams`, are unpiped and left paused, as before. A `transformData` or a `filterData` iterated only emits `close` when destroyed, as before: it is not stopped | To release a source such as a database cursor, destroy it after the loop, or iterate over it directly. To read the stream again after leaving the loop, iterate through an iterable whose iterator has no `return` method, which a `break` does not close: `const iterator = stream[Symbol.asyncIterator](); const keepOpen = {[Symbol.asyncIterator]: () => ({next: () => iterator.next()})};`, then `for await (const chunk of keepOpen)` as many times as needed. |
