@@ -1,4 +1,4 @@
-import {deepStrictEqual, fail} from "assert";
+import {deepStrictEqual, fail, strictEqual} from "assert";
 import {PassThrough, Stream, Transform} from "stream";
 import {assertErrorMessage, createStream, delay, streamArray} from "./testUtils.ts";
 import {pipeStreams, oleoduc, transformData, writeData} from "../src/index.ts";
@@ -179,5 +179,27 @@ describe("oleoduc", () => {
         } catch (e) {
             assertErrorMessage(e, "boom");
         }
+    });
+
+    it("should end the streams after one destroyed on error", async function () {
+        if (parseInt(process.versions.node) < 14) {
+            this.skip(); // Node 13 and previous do not destroy a stream on error
+        }
+        const last = writeData(() => {});
+        let finished = false;
+        last.on("finish", () => (finished = true));
+
+        await oleoduc(
+            streamArray(["a", "b", "c"]),
+            new Transform({
+                objectMode: true,
+                transform: (chunk: string, encoding, callback) =>
+                    chunk === "c" ? callback(new Error("boom")) : callback(null, chunk),
+            }),
+            last,
+        ).catch((e) => assertErrorMessage(e, "boom"));
+        await delay(() => {}, 20);
+
+        strictEqual(finished, true);
     });
 });

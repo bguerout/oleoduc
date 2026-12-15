@@ -1,7 +1,7 @@
 import {deepStrictEqual, fail, notStrictEqual, ok, strictEqual, throws} from "assert";
 import {PassThrough, Stream, Transform, Writable} from "stream";
 import {createSlowStream, createStream, delay, streamArray} from "./testUtils.ts";
-import {oleoduc, pipeStreams, flattenArray, transformData, writeData} from "../src/index.ts";
+import {oleoduc, pipeStreams, flattenArray, transformData, writeData, accumulateData} from "../src/index.ts";
 
 describe("pipeStreams", () => {
     it("can pipe streams", (done) => {
@@ -542,6 +542,49 @@ describe("pipeStreams", () => {
         deepStrictEqual(delivered, ["a", "b", "c", "d"]);
     });
 
+    it("should deliver the chunks transformed before a failure in the middle of the chain", async () => {
+        const chain = pipeStreams(
+            new PassThrough({objectMode: true}),
+            transformData((data: string) => {
+                if (data === "e") {
+                    throw new Error("boom");
+                }
+                return data;
+            }),
+            new PassThrough({objectMode: true, highWaterMark: 1}),
+            {highWaterMark: 1},
+        );
+        chain.on("error", () => {});
+        const delivered: string[] = [];
+        const destination = new Writable({
+            objectMode: true,
+            highWaterMark: 1,
+            write: (chunk, encoding, callback) => {
+                delivered.push(chunk);
+                setTimeout(callback, 20);
+            },
+        });
+        const finish = new Promise((resolve) => destination.on("finish", resolve));
+
+        chain.pipe(destination);
+        ["a", "b", "c", "d"].forEach((data) => chain.write(data));
+        chain.end("e");
+        await finish;
+
+        deepStrictEqual(delivered, ["a", "b", "c", "d"]);
+    });
+
+    it("should not throw when a stream of the old API fails then closes", () => {
+        const legacy = new Stream();
+        pipeStreams(legacy as unknown as NodeJS.ReadableStream, new PassThrough({objectMode: true})).on(
+            "error",
+            () => {},
+        );
+
+        legacy.emit("error", new Error("boom"));
+        legacy.emit("close");
+    });
+
     it("should close once when a stream other than the last one fails after the chain has ended", async () => {
         const chain = pipeStreams(
             new PassThrough({objectMode: true}),
@@ -588,5 +631,50 @@ describe("pipeStreams", () => {
         await delay(() => {}, 50);
 
         deepStrictEqual(events, ["error", "end", "close"]);
+    });
+
+    function failOnC() {
+        return new Transform({
+            objectMode: true,
+            transform: (chunk: string, encoding, callback) =>
+                chunk === "c" ? callback(new Error("boom")) : callback(null, chunk),
+        });
+    }
+
+    async function eventsOfChainFailingWith(failing: NodeJS.ReadWriteStream) {
+        const chain = pipeStreams(new PassThrough({objectMode: true}), failing, new PassThrough({objectMode: true}));
+        const events: string[] = [];
+        chain.on("error", () => events.push("error"));
+        chain.on("end", () => events.push("end"));
+        chain.on("close", () => events.push("close"));
+        chain.on("data", (data: string) => events.push(data));
+
+        ["a", "b", "c", "d"].forEach((data) => chain.write(data));
+        await delay(() => {}, 50);
+
+        return events;
+    }
+
+    it("should end once its output has been read when a stream destroyed on error fails", async function () {
+        if (parseInt(process.versions.node) < 14) {
+            this.skip(); // Node 13 and previous do not destroy a stream on error
+        }
+
+        deepStrictEqual(await eventsOfChainFailingWith(failOnC()), ["a", "b", "error", "end", "close"]);
+    });
+
+    it("should end once its output has been read when accumulateData fails", async function () {
+        if (parseInt(process.versions.node) < 14) {
+            this.skip(); // Node 13 and previous do not destroy a stream on error
+        }
+        const failing = accumulateData(async (acc: null, data: string, flush: (data: string) => Promise<void>) => {
+            if (data === "c") {
+                throw new Error("boom");
+            }
+            await flush(data);
+            return acc;
+        });
+
+        deepStrictEqual(await eventsOfChainFailingWith(failing), ["a", "b", "error", "end", "close"]);
     });
 });
