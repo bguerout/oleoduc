@@ -24,7 +24,7 @@ export function mergeStreams(
     }
 
     // A stream function that throws or rejects fails the stream
-    streams.forEach((s) => pipeStream(s).catch((e: Error) => passThrough.emit("error", e)));
+    streams.forEach((s) => pipeStream(s).catch((e: Error) => passThrough.destroy(e)));
 
     async function pipeStream(obj: unknown) {
         const stream = typeof obj === "function" ? await obj() : obj;
@@ -33,11 +33,8 @@ export function mergeStreams(
             return stream.destroy();
         }
         held.push(stream);
-        stream.on("error", (e: Error) => {
-            if (!passThrough.destroyed) {
-                passThrough.emit("error", e);
-            }
-        });
+        // Destroyed with the error, as a stream does: pipeline would emit it a second time otherwise
+        stream.on("error", (e: Error) => passThrough.destroy(e));
         stream.once("end", () => {
             if (--cpt === 0) {
                 passThrough.end();

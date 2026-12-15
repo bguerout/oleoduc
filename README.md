@@ -493,7 +493,9 @@ Pipes streams together, as `stream.pipeline` does, and returns a single stream t
 - `options`:
     - `*`: The rest of the options is passed
       to [stream.Transform](https://nodejs.org/api/stream.html#stream_class_stream_transform), or
-      to [stream.Writable](https://nodejs.org/api/stream.html#class-streamwritable) when the last stream is only writable
+      to [stream.Writable](https://nodejs.org/api/stream.html#class-streamwritable) when the last stream is only writable.
+      They only apply to the stream created for the chain, when its first stream is writable: with a first stream only
+      readable, the last stream is returned as it is
 
 Pipe streams
 

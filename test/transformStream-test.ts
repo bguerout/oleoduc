@@ -1,4 +1,4 @@
-import {deepStrictEqual, fail, ok, strictEqual} from "assert";
+import {deepStrictEqual, fail, ok, rejects, strictEqual} from "assert";
 import {Readable} from "stream";
 import {assertErrorMessage, createSlowStream, createStream, delay, streamArray} from "./testUtils.ts";
 import {oleoduc, transformStream, writeData} from "../src/index.ts";
@@ -212,5 +212,26 @@ describe("transformStream", () => {
         returned.emit("error", new Error("boom"));
 
         deepStrictEqual(errors, []);
+    });
+
+    it("should emit the error of the returned stream once in a chain", async () => {
+        const transform = transformStream(() => {
+            const bad = new Readable({objectMode: true, read() {}});
+            setTimeout(() => bad.destroy(new Error("inner")), 5);
+            return bad;
+        });
+        const errors: string[] = [];
+        transform.on("error", (e: Error) => errors.push(e.message));
+
+        await rejects(
+            oleoduc(
+                streamArray(["a"]),
+                transform,
+                writeData(() => {}),
+            ),
+            /inner/,
+        );
+
+        deepStrictEqual(errors, ["inner"]);
     });
 });

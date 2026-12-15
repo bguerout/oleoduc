@@ -11,8 +11,8 @@ export function pipeReadableFirst(streams: AnyStream[]) {
             return;
         }
         if (!state.errored) {
-            // The last stream has been closed without error by its consumer
-            if (err.code === "ERR_STREAM_PREMATURE_CLOSE") {
+            // The last stream has been closed without error by its consumer: no other stream has closed before it
+            if (state.closedFirst) {
                 return;
             }
             // A stream of the readable-stream package 2.x (parallel-transform) drops the error it is destroyed with,

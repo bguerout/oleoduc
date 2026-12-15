@@ -27,7 +27,7 @@ export class WritableChain extends Writable {
                 }
             });
         });
-        closeWithOutput(this, streams[streams.length - 1]);
+        closeWithOutput(this, streams[streams.length - 1], () => this.done && !this.destroyed);
     }
     _write(chunk: unknown, encoding: BufferEncoding, callback: DoneCallback) {
         // The error of the input reaches the chain through pipeline: do not emit it a second time

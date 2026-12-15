@@ -27,7 +27,7 @@ export class Duplexer extends Duplex {
             });
         });
         this.output.on("end", () => this.push(null));
-        closeWithOutput(this, this.output);
+        closeWithOutput(this, this.output, () => this.done && !this.destroyed);
         this.output.on("data", (chunk) => {
             const backpressure = !this.push(chunk);
             // Stryker disable next-line ConditionalExpression: pausing after every chunk only slows the flow down

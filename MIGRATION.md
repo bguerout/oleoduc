@@ -21,7 +21,8 @@ Each change below comes with what to do to keep your code working.
 |---|---|
 | A failing chain destroys every stream, the source included (a file, a database cursor). A stream after the failing one gets the error on its own `error` listener | Do not reuse a stream after a failure. |
 | Rejects with `ERR_STREAM_PREMATURE_CLOSE` when its last stream closes before its end (a client that cuts a download); it used to resolve | To keep resolving: `catch (e) { if (e.code !== "ERR_STREAM_PREMATURE_CLOSE") throw e; }` |
-| Only takes `{signal}` as options; `promisify` and the stream options (`objectMode`, `highWaterMark`...) were never used on the streams you gave | Set `objectMode` and `highWaterMark` on the streams themselves (`transformData(fn, {highWaterMark})`). |
+| Only takes `{signal}` as options; `promisify` and the stream options (`objectMode`, `highWaterMark`...) were never used on the streams you gave. The exported type `OleoducOptions` is now `{signal?: AbortSignal}`: TypeScript code that gives stream options no longer compiles | Set `objectMode` and `highWaterMark` on the streams themselves (`transformData(fn, {highWaterMark})`). |
+| A stream that reports an error with `stream.emit("error", e)` instead of `stream.destroy(e)` gets the error a second time when `oleoduc` destroys it | Call `destroy(e)`, as Node.js streams do. |
 | An http response given last is left to the caller when the chain fails before anything is sent, and is aborted once something is sent. It used to end with a 200, as if complete | In the `catch`, answer the error if the response has not started (`if (!res.headersSent) { res.statusCode = 500; res.end(); }`). |
 | `process.stdout` or `process.stderr` given last is written to, no longer ended: `oleoduc` never resolved with it | Nothing. |
 | A stream of the old API (that only emits events: `through`, slow-stream...) is destroyed when the chain fails, and the chain fails when it closes before its end | Nothing. |
@@ -52,7 +53,7 @@ A chain whose first stream is writable, such as `pipeStreams(new PassThrough(), 
 
 | Change | What to do |
 |---|---|
-| Destroying the stream destroys the streams it holds: those it merges, the current one and those not consumed yet for `concatStreams`, the one returned by the callback for `transformStream`. A stream a function resolves with once the stream is destroyed is destroyed too, and the errors of the streams it held are no longer emitted. They were left open | Nothing, unless you read one of these streams after destroying the one that holds it. |
+| Destroying the stream destroys the streams it holds: those it merges, the current one and those not consumed yet for `concatStreams`, the one returned by the callback for `transformStream`. A stream a function resolves with once the stream is destroyed is destroyed too. An error of a stream they hold destroys them with it (they emitted it and went on): they emit it once, then close. They were left open | Nothing, unless you read one of these streams after destroying the one that holds it. |
 
 ## Iterating with `for await`
 

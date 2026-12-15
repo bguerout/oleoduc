@@ -50,6 +50,7 @@ export function concatStreams(
         const stream = await cursor.next();
         // A next function that resolves once the stream is destroyed
         if (passThrough.destroyed) {
+            // Stryker disable next-line OptionalChaining: the TypeError is given to destroy() of a stream already destroyed
             return (stream as Readable | null)?.destroy();
         }
         if (!stream) {
@@ -57,18 +58,15 @@ export function concatStreams(
         }
 
         current = stream;
-        stream.on("error", (e: Error) => {
-            if (!passThrough.destroyed) {
-                passThrough.emit("error", e);
-            }
-        });
+        // Destroyed with the error, as a stream does: pipeline would emit it a second time otherwise
+        stream.on("error", (e: Error) => passThrough.destroy(e));
         stream.on("end", () => next());
         stream.pipe(passThrough, {end: false});
     }
 
     function next() {
         // A next function that throws or rejects fails the stream
-        concat().catch((e: Error) => passThrough.emit("error", e));
+        concat().catch((e: Error) => passThrough.destroy(e));
     }
 
     next();

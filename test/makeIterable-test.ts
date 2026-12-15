@@ -1,6 +1,6 @@
 import {PassThrough, Readable, Transform} from "stream";
 import {deepStrictEqual, fail, rejects, strictEqual} from "assert";
-import {assertErrorMessage, createStream, streamArray} from "./testUtils.ts";
+import {assertErrorMessage, captureUncaught, createStream, streamArray} from "./testUtils.ts";
 import {pipeStreams, transformData} from "../src/index.ts";
 
 function endlessStream() {
@@ -11,22 +11,6 @@ function endlessStream() {
             this.push(i++);
         },
     });
-}
-
-async function captureUncaught(run: () => Promise<void>) {
-    // mocha fails the running test on an uncaught error: record it instead
-    const listeners = process.listeners("uncaughtException");
-    process.removeAllListeners("uncaughtException");
-    const caught: string[] = [];
-    process.on("uncaughtException", (e: Error) => caught.push(e.message));
-    try {
-        await run();
-        await new Promise((resolve) => setTimeout(resolve, 20));
-    } finally {
-        process.removeAllListeners("uncaughtException");
-        listeners.forEach((listener) => process.on("uncaughtException", listener));
-    }
-    return caught;
 }
 
 describe("makeIterable", () => {

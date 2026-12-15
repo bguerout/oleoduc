@@ -1,4 +1,4 @@
-import {deepStrictEqual, fail} from "assert";
+import {deepStrictEqual, fail, rejects} from "assert";
 import {concatStreams, oleoduc, writeData} from "../src/index.ts";
 import {assertErrorMessage, delay, streamArray} from "./testUtils.ts";
 import {Readable} from "stream";
@@ -236,5 +236,23 @@ describe("concatStreams", () => {
         concatenated.destroy();
 
         await close;
+    });
+
+    it("should emit the error of a stream once in a chain", async () => {
+        const bad = new Readable({objectMode: true, read() {}});
+        const concatenated = concatStreams(bad, streamArray(["a"]));
+        const errors: string[] = [];
+        concatenated.on("error", (e: Error) => errors.push(e.message));
+        setTimeout(() => bad.destroy(new Error("inner")), 5);
+
+        await rejects(
+            oleoduc(
+                concatenated,
+                writeData(() => {}),
+            ),
+            /inner/,
+        );
+
+        deepStrictEqual(errors, ["inner"]);
     });
 });

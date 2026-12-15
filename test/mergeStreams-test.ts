@@ -1,4 +1,4 @@
-import {deepStrictEqual, fail, ok} from "assert";
+import {deepStrictEqual, fail, ok, rejects} from "assert";
 import {Readable} from "stream";
 import {mergeStreams, oleoduc, writeData} from "../src/index.ts";
 import {assertErrorMessage, delay, streamArray} from "./testUtils.ts";
@@ -217,5 +217,23 @@ describe("mergeStreams", () => {
         merged.destroy();
 
         await close;
+    });
+
+    it("should emit the error of a stream once in a chain", async () => {
+        const bad = new Readable({objectMode: true, read() {}});
+        const merged = mergeStreams(streamArray(["a"]), bad);
+        const errors: string[] = [];
+        merged.on("error", (e: Error) => errors.push(e.message));
+        setTimeout(() => bad.destroy(new Error("inner")), 5);
+
+        await rejects(
+            oleoduc(
+                merged,
+                writeData(() => {}),
+            ),
+            /inner/,
+        );
+
+        deepStrictEqual(errors, ["inner"]);
     });
 });

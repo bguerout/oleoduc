@@ -21,13 +21,13 @@ export function failChain(chain: Writable, input: AnyStream, error: Error, state
     chain.destroy(chain.listenerCount("error") > 0 || !delivered ? error : undefined);
 }
 
-// Created with autoDestroy: false, the chain never closes by itself: it closes with its last stream. A chain that has
-// failed is destroyed once pipeline says so, and closes then.
-export function closeWithOutput(chain: Writable, output: AnyStream) {
+// Created with autoDestroy: false, the chain never closes by itself: it closes with its last stream, once it is done. A
+// chain that has failed is destroyed, and closes then.
+export function closeWithOutput(chain: Writable, output: AnyStream, isDone: () => boolean) {
     output.on("close", () => {
         if (!(chain as unknown as WritableState)._writableState.autoDestroy) {
             process.nextTick(() => {
-                if (!chain.destroyed) {
+                if (isDone()) {
                     chain.emit("close");
                 }
             });

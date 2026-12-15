@@ -23,11 +23,8 @@ class TransformStream<TInput, TOutput extends NodeJS.ReadableStream> extends Tra
                     return (stream as Readable).destroy();
                 }
                 this.returned = stream as Readable;
-                stream.on("error", (err: Error) => {
-                    if (!this.destroyed) {
-                        this.emit("error", err);
-                    }
-                });
+                // Destroyed with the error, as a stream does: pipeline would emit it a second time otherwise
+                stream.on("error", (err: Error) => this.destroy(err));
                 stream.on("data", (data) => {
                     this._current = stream;
                     const backpressure = !this.push(data);

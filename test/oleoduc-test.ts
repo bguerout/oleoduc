@@ -2,7 +2,7 @@ import assert, {deepStrictEqual, fail, ok, strictEqual} from "assert";
 import {PassThrough, Readable, Stream, Transform, Writable, pipeline} from "stream";
 import {createServer, get} from "http";
 import {AddressInfo} from "net";
-import {assertErrorMessage, createSlowStream, createStream, delay, streamArray} from "./testUtils.ts";
+import {assertErrorMessage, captureUncaught, createSlowStream, createStream, delay, streamArray} from "./testUtils.ts";
 import {pipeStreams, oleoduc, transformData, writeData} from "../src/index.ts";
 
 describe("oleoduc", () => {
@@ -203,19 +203,111 @@ describe("oleoduc", () => {
             });
         });
 
+        // Echoes what it is written as data, and stops accepting chunks while it is paused, as `through` does
+        class LegacyEcho extends Stream {
+            writable = true;
+            readable = true;
+            received = 0;
+            private paused = false;
+            constructor(private readonly endEvents: string[]) {
+                super();
+            }
+            write(chunk: unknown) {
+                this.received++;
+                this.emit("data", chunk);
+                return !this.paused;
+            }
+            pause() {
+                this.paused = true;
+            }
+            resume() {
+                this.paused = false;
+                this.emit("drain");
+            }
+            end() {
+                setImmediate(() => this.endEvents.forEach((event) => this.emit(event)));
+            }
+        }
+
+        it("should not stall on a writable of the old API given last that echoes what it is written", async () => {
+            const last = new LegacyEcho(["end", "finish", "close"]);
+            const received: unknown[] = [];
+            last.on("data", (chunk) => received.push(chunk));
+
+            await oleoduc(
+                streamArray(Array.from({length: 100}, (_, i) => i)),
+                last as unknown as NodeJS.WritableStream,
+            );
+
+            strictEqual(received.length, 100);
+        });
+
+        it("should resolve when a stream of the old API in the middle only emits end once ended", async () => {
+            const written: unknown[] = [];
+
+            await oleoduc(
+                streamArray(["a", "b"]),
+                new LegacyEcho(["end"]) as unknown as NodeJS.ReadWriteStream,
+                writeData((data: string) => {
+                    written.push(data);
+                }),
+            );
+
+            deepStrictEqual(written, ["a", "b"]);
+        });
+
+        it("should leave no listener on a stream of the old API once the chain is done", async () => {
+            const counts = (stream: Stream) =>
+                ["data", "end", "error", "close", "drain"].map((e) => stream.listenerCount(e));
+            const middle = new LegacyEcho(["end", "finish", "close"]);
+            const last = new LegacyWritable(["finish", "close"]);
+            const before = [counts(middle), counts(last)];
+
+            await oleoduc(
+                streamArray(["a"]),
+                middle as unknown as NodeJS.ReadWriteStream,
+                last as unknown as NodeJS.WritableStream,
+            );
+            await delay(() => {}, 20);
+
+            deepStrictEqual([counts(middle), counts(last)], before);
+        });
+
+        it("should leave the errors a writable of the old API emits once the chain is done to its own listeners", async () => {
+            const last = new LegacyWritable(["finish"]);
+            const errors: string[] = [];
+            last.on("error", (e: Error) => errors.push(e.message));
+
+            const caught = await captureUncaught(async () => {
+                await oleoduc(streamArray(["a"]), last as unknown as NodeJS.WritableStream);
+                last.emit("error", new Error("socket hang up"));
+            });
+
+            deepStrictEqual([errors, caught], [["socket hang up"], []]);
+        });
+
         it("should wait for the drain of a writable of the old API that is full", async () => {
             const last = new LegacyWritable(["close"]);
             let accepted = 0;
+            let waitingForDrain = false;
+            let writtenWhileFull = 0;
             last.write = (chunk: unknown) => {
+                if (waitingForDrain) {
+                    writtenWhileFull++;
+                }
+                waitingForDrain = true;
                 last.written.push(chunk);
                 accepted++;
-                setImmediate(() => last.emit("drain"));
+                setImmediate(() => {
+                    waitingForDrain = false;
+                    last.emit("drain");
+                });
                 return false;
             };
 
             await oleoduc(streamArray(["a", "b", "c"]), last as unknown as NodeJS.WritableStream);
 
-            deepStrictEqual([last.written, accepted], [["a", "b", "c"], 3]);
+            deepStrictEqual([last.written, accepted, writtenWhileFull], [["a", "b", "c"], 3, 0]);
         });
 
         it("should reject when a stream of the old API fails, and destroy the others", async () => {
@@ -500,6 +592,72 @@ describe("oleoduc", () => {
                 code: "ERR_INVALID_ARG_TYPE",
             });
         });
+    });
+
+    it("should resolve once a single duplex stream has finished, without its output being read", async () => {
+        const stream = new PassThrough({objectMode: true});
+        const done = oleoduc(stream);
+
+        stream.end("a");
+
+        await done;
+    });
+
+    it("should resolve once a chain whose last stream is a duplex has finished, without its output being read", async () => {
+        await oleoduc(pipeStreams(streamArray(["a"]), new PassThrough({objectMode: true})));
+    });
+
+    it("should reject at once when the signal is already aborted", async () => {
+        const source = createStream();
+        const controller = new AbortController();
+        controller.abort();
+
+        await assert.rejects(
+            oleoduc(
+                source,
+                writeData(() => {}),
+                {signal: controller.signal},
+            ),
+            {name: "AbortError"},
+        );
+
+        strictEqual(source.destroyed, true);
+    });
+
+    it("should reject at once when the signal given with a single stream is already aborted", async () => {
+        const source = createStream();
+        const controller = new AbortController();
+        controller.abort();
+
+        await assert.rejects(oleoduc(source, {signal: controller.signal}), {name: "AbortError"});
+    });
+
+    it("should accept an async function given last", async () => {
+        const received: string[] = [];
+
+        await oleoduc(streamArray(["a", "b"]), async (source: AsyncIterable<string>) => {
+            for await (const chunk of source) {
+                received.push(chunk);
+            }
+        });
+
+        deepStrictEqual(received, ["a", "b"]);
+    });
+
+    it("should refuse stream options at compile time, and generators in pipeStreams", () => {
+        async function* generator(source: AsyncIterable<unknown>) {
+            yield* source;
+        }
+        const source = streamArray([]);
+        const sink = writeData(() => {});
+        const neverCalled = () => {
+            // @ts-expect-error oleoduc() only takes {signal}
+            oleoduc(source, sink, {highWaterMark: 1});
+            // @ts-expect-error a generator is a stage of oleoduc() only
+            pipeStreams(source, generator);
+        };
+
+        ok(neverCalled);
     });
 
     it("should reject when the last stream closes before its end", async () => {

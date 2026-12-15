@@ -1,4 +1,4 @@
-import {Duplex, Stream} from "stream";
+import {Duplex, Stream, finished} from "stream";
 import {AnyStream} from "../types.ts";
 
 type LegacyStream = Stream & {
@@ -52,22 +52,39 @@ export function adaptLegacy(stream: AnyStream, {readable, writable}: {readable: 
         },
     });
 
-    legacy.on("data", (chunk) => {
+    const onData = (chunk: unknown) => {
         if (!adapter.push(chunk)) {
             legacy.pause?.();
         }
-    });
-    legacy.on("end", () => {
+    };
+    const onEnd = () => {
         ended = true;
         adapter.push(null);
-    });
-    legacy.on("error", (err) => adapter.destroy(err));
-    legacy.on("close", () => {
+        // A stream that only emits end once it is ended has finished
+        release();
+    };
+    const onError = (err: Error) => adapter.destroy(err);
+    const onClose = () => {
         // A stream closed while the chain still waits for its end or expects its data is not complete
         if ((readable && !ended) || (writable && !adapter.writableEnded)) {
             adapter.destroy();
         }
         release();
+    };
+
+    // Nobody reads what the last stream emits: it is not taken, or the stream would be paused for good
+    if (readable) {
+        legacy.on("data", onData);
+        legacy.on("end", onEnd);
+    }
+    legacy.on("error", onError);
+    legacy.on("close", onClose);
+    // What the stream emits once the chain is done is for its own listeners
+    finished(adapter, {readable, writable}, () => {
+        legacy.off("data", onData);
+        legacy.off("end", onEnd);
+        legacy.off("error", onError);
+        legacy.off("close", onClose);
     });
 
     return adapter;

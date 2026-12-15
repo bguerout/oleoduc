@@ -3,6 +3,7 @@ import {finished, pipeline} from "stream/promises";
 import {parseArgs} from "./utils/parseArgs.ts";
 import {AnyStream, PipeableStreams} from "./types.ts";
 import {prepareStages} from "./utils/prepareStages.ts";
+import {isWritableStream} from "./utils/isWriteableStream.ts";
 
 export type OleoducOptions = {signal?: AbortSignal};
 
@@ -32,7 +33,9 @@ export function oleoduc(
 
     if (stages.length === 1) {
         const stream = stages[0] as NodeJS.ReadableStream;
-        return finished(signal ? addAbortSignal(signal, stream as Readable) : stream);
+        // A stream that is writable is done once it has finished: its output may not be read
+        const readable = !isWritableStream(stream);
+        return finished(signal ? addAbortSignal(signal, stream as Readable) : stream, {readable});
     }
 
     // The typings of pipeline know nothing of the functions it accepts as stages
