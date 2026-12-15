@@ -38,11 +38,16 @@ export function concatStreams(
         }
 
         stream.on("error", (e: Error) => passThrough.emit("error", e));
-        stream.on("end", () => concat());
+        stream.on("end", () => next());
         stream.pipe(passThrough, {end: false});
     }
 
-    concat();
+    function next() {
+        // A next function that throws or rejects fails the stream
+        concat().catch((e: Error) => passThrough.emit("error", e));
+    }
+
+    next();
 
     return passThrough;
 }

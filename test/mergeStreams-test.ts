@@ -139,4 +139,33 @@ describe("mergeStreams", () => {
 
         ok(!Object.prototype.hasOwnProperty.call(merged, Symbol.asyncIterator));
     });
+
+    it("can merge no stream", async () => {
+        const result: string[] = [];
+
+        await oleoduc(
+            mergeStreams(),
+            writeData((data: string) => {
+                result.push(data);
+            }),
+        );
+
+        deepStrictEqual(result, []);
+    });
+
+    it("should propagate the error of a stream function that fails", async () => {
+        const failing = (async () => {
+            throw new Error("boom");
+        }) as unknown as NodeJS.ReadableStream;
+
+        try {
+            await oleoduc(
+                mergeStreams(streamArray(["a"]), failing),
+                writeData(() => {}),
+            );
+            fail();
+        } catch (e) {
+            assertErrorMessage(e, "boom");
+        }
+    });
 });

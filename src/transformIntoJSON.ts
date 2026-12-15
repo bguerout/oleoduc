@@ -15,9 +15,10 @@ export function transformIntoJSON<TInput>(options: TransformIntoJSONOptions = {}
             const shouldWrap = options.arrayWrapper || options.arrayPropertyName;
             if (chunksSent === 0) {
                 if (shouldWrap) {
+                    // The wrapper without its closing brace, followed by a comma when it has properties
                     let value = JSON.stringify(options.arrayWrapper || {});
                     value = value.substring(0, value.length - 1);
-                    const comma = options.arrayWrapper ? "," : "";
+                    const comma = value === "{" ? "" : ",";
                     value += String(`${comma}"${options.arrayPropertyName || DEFAULT_ARRAY_PROPERTY_NAME}":[`);
                     this.push(value);
                 } else {
@@ -38,7 +39,8 @@ export function transformIntoJSON<TInput>(options: TransformIntoJSONOptions = {}
             if (chunksSent === 0) {
                 //nothing sent
                 if (shouldWrap) {
-                    const value = options.arrayWrapper || {};
+                    // A copy: the wrapper given in the options can be reused by another stream
+                    const value = {...options.arrayWrapper};
                     value[options.arrayPropertyName || DEFAULT_ARRAY_PROPERTY_NAME] = [];
                     this.push(JSON.stringify(value));
                 } else {

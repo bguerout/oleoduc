@@ -13,7 +13,7 @@ export async function* toAsyncIterator(stream: NodeJS.ReadableStream) {
         stream = new Readable().wrap(stream);
     }
 
-    let ended = false;
+    let ended = hasEnded(stream);
     const onEnded = new Promise<void>((res, rej) => {
         stream.once("error", rej);
         stream.once("end", () => {
@@ -33,4 +33,13 @@ export async function* toAsyncIterator(stream: NodeJS.ReadableStream) {
         const onReadable = new Promise((res) => stream.once("readable", res));
         await Promise.race([onEnded, onReadable]);
     }
+}
+
+type EndState = {readableEnded?: boolean; _readableState?: {endEmitted?: boolean}};
+
+// A stream that has already ended never emits "end" again
+function hasEnded(stream: NodeJS.ReadableStream) {
+    const state = stream as unknown as EndState;
+    // readableEnded is missing before Node 12.9
+    return Boolean(state.readableEnded || (state._readableState && state._readableState.endEmitted));
 }
