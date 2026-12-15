@@ -9,6 +9,9 @@
 .nyc_output/
 .prettierignore
 .prettierrc
+.mutation/
+.stryker-tmp/
 .tools/
 build/
+stryker.config.json
 test/
