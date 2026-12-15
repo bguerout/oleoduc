@@ -1,4 +1,4 @@
-import {PassThrough, Transform, StreamOptions} from "stream";
+import {PassThrough, Readable, Transform, StreamOptions} from "stream";
 import {decorateWithAsyncIterator} from "./utils/decorateWithAsyncIterator.ts";
 import {parseArgs} from "./utils/parseArgs.ts";
 
@@ -9,7 +9,15 @@ export function mergeStreams(
 ): NodeJS.ReadableStream {
     const {params: streams, options} = parseArgs(args);
     const last = streams[streams.length - 1];
-    const passThrough = new PassThrough(options);
+    const held: Readable[] = [];
+    const passThrough = new PassThrough({
+        ...options,
+        destroy(error, callback) {
+            // The streams it merges are of no use anymore
+            held.forEach((stream) => stream.destroy());
+            callback(error);
+        },
+    });
     passThrough.setMaxListeners(0);
     let cpt = streams.length;
 
@@ -22,7 +30,16 @@ export function mergeStreams(
 
     async function pipeStream(obj: unknown) {
         const stream = typeof obj === "function" ? await obj() : obj;
-        stream.on("error", (e: Error) => passThrough.emit("error", e));
+        // A stream function that resolves once the stream is destroyed
+        if (passThrough.destroyed) {
+            return stream.destroy();
+        }
+        held.push(stream);
+        stream.on("error", (e: Error) => {
+            if (!passThrough.destroyed) {
+                passThrough.emit("error", e);
+            }
+        });
         stream.once("end", () => {
             if (--cpt === 0) {
                 passThrough.end();

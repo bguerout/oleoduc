@@ -55,6 +55,12 @@ A chain whose first stream is writable, such as `pipeStreams(new PassThrough(), 
 | Destroying the chain destroys its streams (when the consumer leaves, or when a `oleoduc` or a `signal` that holds the chain fails): they were left open | Nothing, unless you read one of its streams after destroying the chain. |
 | A chain whose last stream is `process.stdout`, `process.stderr` or a writable of the old API is a new writable stream that finishes with the last stream, not the first stream: `process.stdout` is written to, never ended | Nothing. |
 
+## mergeStreams, concatStreams and transformStream
+
+| Change | What to do |
+|---|---|
+| Destroying the stream destroys the streams it holds: those it merges, the current one and those not consumed yet for `concatStreams`, the one returned by the callback for `transformStream`. A stream a function resolves with once the stream is destroyed is destroyed too, and the errors of the streams it held are no longer emitted. They were left open | Nothing, unless you read one of these streams after destroying the one that holds it. |
+
 # Migrating from 0.9.x to 0.10.0
 
 Each change below comes with what to do to keep your code working.

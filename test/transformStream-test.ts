@@ -1,4 +1,4 @@
-import {deepStrictEqual, fail, ok} from "assert";
+import {deepStrictEqual, fail, ok, strictEqual} from "assert";
 import {Readable} from "stream";
 import {assertErrorMessage, createSlowStream, createStream, delay, streamArray} from "./testUtils.ts";
 import {oleoduc, transformStream, writeData} from "../src/index.ts";
@@ -172,5 +172,45 @@ describe("transformStream", () => {
         );
 
         deepStrictEqual(count, 68);
+    });
+
+    it("should destroy the stream its callback returned when it is destroyed", async () => {
+        const returned = new Readable({objectMode: true, read() {}});
+        const transform = transformStream(() => returned);
+
+        transform.write("a");
+        await delay(() => {}, 10);
+        transform.destroy();
+        await delay(() => {}, 10);
+
+        strictEqual(returned.destroyed, true);
+    });
+
+    it("should destroy the stream its callback resolves with once it is destroyed", async () => {
+        const late = new Readable({objectMode: true, read() {}});
+        const transform = transformStream(async () => {
+            await delay(() => {}, 10);
+            return late;
+        });
+
+        transform.write("a");
+        transform.destroy();
+        await delay(() => {}, 30);
+
+        deepStrictEqual([late.destroyed, late.readableFlowing], [true, null]);
+    });
+
+    it("should not emit the error of the returned stream once it is destroyed", async () => {
+        const returned = new Readable({objectMode: true, read() {}});
+        const transform = transformStream(() => returned);
+        const errors: Error[] = [];
+        transform.on("error", (e) => errors.push(e));
+
+        transform.write("a");
+        await delay(() => {}, 10);
+        transform.destroy();
+        returned.emit("error", new Error("boom"));
+
+        deepStrictEqual(errors, []);
     });
 });
