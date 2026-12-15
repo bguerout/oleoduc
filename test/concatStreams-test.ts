@@ -99,4 +99,53 @@ describe("concatStreams", () => {
             assertErrorMessage(e, "boom");
         }
     });
+
+    it("should propagate the error of a next function that rejects", async () => {
+        try {
+            await oleoduc(
+                concatStreams(() => Promise.reject(new Error("boom"))),
+                writeData(() => {}),
+            );
+            fail();
+        } catch (e) {
+            assertErrorMessage(e, "boom");
+        }
+    });
+
+    it("should propagate the error of a next function that throws", async () => {
+        try {
+            await oleoduc(
+                concatStreams(() => {
+                    throw new Error("boom");
+                }),
+                writeData(() => {}),
+            );
+            fail();
+        } catch (e) {
+            assertErrorMessage(e, "boom");
+        }
+    });
+
+    it("should propagate the error of a next function that fails after a first stream", async () => {
+        const result: string[] = [];
+        const array = [streamArray(["andré"])];
+        const next = () => {
+            const stream = array.shift();
+            return stream ? stream : Promise.reject(new Error("boom"));
+        };
+
+        try {
+            await oleoduc(
+                concatStreams(next),
+                writeData((data: string) => {
+                    result.push(data);
+                }),
+            );
+            fail();
+        } catch (e) {
+            assertErrorMessage(e, "boom");
+        }
+
+        deepStrictEqual(result, ["andré"]);
+    });
 });

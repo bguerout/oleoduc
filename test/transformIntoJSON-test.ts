@@ -132,4 +132,46 @@ describe("transformIntoJSON", () => {
 
         strictEqual(chunks.length > 0 && chunks.every((chunk) => Buffer.isBuffer(chunk)), true);
     });
+
+    it("should produce valid JSON when the arrayWrapper is empty", async () => {
+        deepStrictEqual(await toJSON([{a: 1}], {arrayWrapper: {}}), {items: [{a: 1}]});
+        deepStrictEqual(await toJSON([{a: 1}], {arrayWrapper: {}, arrayPropertyName: "results"}), {results: [{a: 1}]});
+        deepStrictEqual(await toJSON([], {arrayWrapper: {}}), {items: []});
+    });
+
+    it("should not modify the arrayWrapper given in the options", async () => {
+        const options = {arrayWrapper: {total: 1}};
+
+        deepStrictEqual(await toJSON([], options), {total: 1, items: []});
+        deepStrictEqual(options.arrayWrapper, {total: 1});
+
+        let json = "";
+        await oleoduc(
+            streamArray([{a: 1}]),
+            transformIntoJSON(options),
+            writeData((chunk: Buffer) => {
+                json += chunk.toString();
+            }),
+        );
+        deepStrictEqual(json, '{"total":1,"items":[{"a":1}]}');
+    });
+
+    it("should serialize the arrayWrapper the same way whether the stream is empty or not", async () => {
+        class Wrapper {
+            total = 1;
+            internal = "hidden";
+            toJSON() {
+                return {total: this.total};
+            }
+        }
+
+        deepStrictEqual(await toJSON([], {arrayWrapper: new Wrapper() as unknown as Record<string, unknown>}), {
+            total: 1,
+            items: [],
+        });
+        deepStrictEqual(await toJSON([{a: 1}], {arrayWrapper: new Wrapper() as unknown as Record<string, unknown>}), {
+            total: 1,
+            items: [{a: 1}],
+        });
+    });
 });

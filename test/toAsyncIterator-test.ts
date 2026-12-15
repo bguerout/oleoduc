@@ -1,7 +1,7 @@
 import {EventEmitter} from "events";
 import {PassThrough, Readable} from "stream";
 import {deepStrictEqual, fail} from "assert";
-import {assertErrorMessage, createStream} from "./testUtils.ts";
+import {assertErrorMessage, createStream, streamArray} from "./testUtils.ts";
 import {toAsyncIterator} from "../src/utils/toAsyncIterator.ts";
 import {pipeStreams, transformData} from "../src/index.ts";
 
@@ -85,5 +85,54 @@ describe("toAsyncIterator", () => {
         }
 
         deepStrictEqual(chunks.join(""), "ab");
+    });
+
+    it("should end the iteration over a stream that has already ended", async () => {
+        const readable = createStream();
+        readable.push("a");
+        readable.push(null);
+        readable.resume();
+        await new Promise((resolve) => readable.on("end", resolve));
+
+        const chunks = [];
+        for await (const chunk of toAsyncIterator(readable)) {
+            chunks.push(chunk);
+        }
+
+        deepStrictEqual(chunks, []);
+    });
+
+    it("should end the iteration over a pipeStreams that has already ended", async () => {
+        const chain = pipeStreams(
+            streamArray(["a"]),
+            transformData((data: string) => data),
+        );
+        chain.resume();
+        await new Promise((resolve) => chain.on("end", resolve));
+
+        const chunks = [];
+        for await (const chunk of chain) {
+            chunks.push(chunk);
+        }
+
+        deepStrictEqual(chunks, []);
+    });
+
+    it("should not listen to a stream that has already ended", async () => {
+        const readable = createStream();
+        readable.push(null);
+        readable.resume();
+        await new Promise((resolve) => readable.on("end", resolve));
+        const errorListeners = readable.listenerCount("error");
+        const endListeners = readable.listenerCount("end");
+
+        for await (const chunk of toAsyncIterator(readable)) {
+            fail(String(chunk));
+        }
+
+        deepStrictEqual(
+            [readable.listenerCount("error"), readable.listenerCount("end")],
+            [errorListeners, endListeners],
+        );
     });
 });

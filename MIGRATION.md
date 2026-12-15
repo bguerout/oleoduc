@@ -11,6 +11,13 @@ Each change below comes with what to do to keep your code working.
 | New `finalize(acc)` option, called at the end of the stream, returns what remains to be pushed or `undefined` | Nothing is required: without `finalize`, the end of the stream behaves as before (the accumulator is pushed only if the last chunk did not call `flush`). If you group consecutive values by key, or carry a remainder from one chunk to the next, your last group or remainder was lost: add `finalize` to push it. |
 | `transform`, `flush`, `read`, `write`, `final`, `destroy`… given in the options are ignored | Do not pass stream methods in the options: they used to replace the internals of the stream. |
 
+## concatStreams and mergeStreams
+
+| Change | What to do |
+|---|---|
+| A `next` function of `concatStreams`, or a stream function given to `mergeStreams`, that throws or rejects now fails the stream: it emits `error` and `oleoduc` rejects. It was an unhandled rejection, which stops the process on Node 15 and later, and the stream never ended | Nothing: listen for `error`, or catch the rejection of `oleoduc`, as for the error of a stream. |
+| `mergeStreams()` without any stream returns a stream that ends at once. It threw a `TypeError` | Nothing. |
+
 ## groupData
 
 | Change | What to do |
@@ -65,6 +72,13 @@ A chain whose first stream is writable and last stream only writable, such as `p
 | A character split between two chunks (a multi-byte UTF-8 character, such as `é` or an emoji) is no longer replaced by `�` | Nothing: remove any workaround that read the source with `setEncoding("utf8")` to avoid it. |
 | No empty line `""` is pushed when an empty chunk is written last directly into the stream (`write("ab\n"); write("")` gave `["ab", ""]`, now `["ab"]`; unchanged through a pipe, which drops empty chunks) | Remove the code that ignored this empty line. |
 
+## transformIntoJSON
+
+| Change | What to do |
+|---|---|
+| An empty `arrayWrapper` (`{}`) gives valid JSON (`{"items":[...]}`). It gave `{,"items":[...]}` | Nothing. |
+| The `arrayWrapper` given in the options is no longer modified at the end of an empty stream. Reused for another stream, it gave a duplicated property (`{"total":1,"items":[],"items":[...]}`). On an empty stream, the wrapper is serialized as on a non-empty one: its `toJSON` method is honored, and the array property is no longer missing from what it returns | Nothing, unless you read the `items` property added to your wrapper: read the JSON produced instead. |
+
 ## writeData
 
 | Change | What to do |
@@ -76,3 +90,4 @@ A chain whose first stream is writable and last stream only writable, such as `p
 | Change | What to do |
 |---|---|
 | On a binary stream (`objectMode: false`), each iteration yields the data buffered so far instead of a single byte (a 1 KB chunk gave 1024 one-byte Buffers, now a single Buffer) | If your loop expected one byte per iteration, iterate over the bytes of each chunk (`for (const byte of chunk)`). Object streams still yield one object per iteration. |
+| Iterating over a stream that has already ended stops at once. The loop waited forever for an `end` event already emitted | Nothing. |
