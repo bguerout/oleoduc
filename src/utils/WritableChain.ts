@@ -1,6 +1,6 @@
 import {Writable, WritableOptions} from "stream";
 import {finishAfter, hasFinished} from "./finishAfter.ts";
-import {callExternalListeners, hasExternalListener} from "./internalListeners.ts";
+import {callExternalListeners, hasCallerListener} from "./internalListeners.ts";
 
 type DoneCallback = (error?: Error | null) => void;
 type WritableState = {_writableState?: {autoDestroy?: boolean}};
@@ -52,7 +52,7 @@ export class WritableChain extends Writable {
     }
     fail(error: Error, source: unknown) {
         this.failed = true;
-        if (this.listenerCount("error") > 0 || !hasExternalListener(this.input, "error")) {
+        if (this.listenerCount("error") > 0 || !hasCallerListener(this.input, "error")) {
             this.emit("error", error);
         } else if (source !== this.input) {
             // Nobody listens to the chain, which its caller may not even keep. As in 0.9.x, where the chain was its

@@ -430,7 +430,8 @@ gone through the last stream. As for a `Transform`, its output must be read for 
 
 When the first stream is writable and the last one only writable, such as `writeData`, the returned stream is a new
 writable stream: it emits `finish` once the last stream has finished, so that `oleoduc` or `stream.pipeline` wait for
-every write.
+every write. It emits the errors of the chain; when nobody listens for `error` on it, the listeners of the first stream
+get the errors of the other streams instead.
 
 #### Parameters
 

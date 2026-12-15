@@ -280,4 +280,41 @@ describe("writeData", () => {
         assertErrorMessage(failure, "write failed");
         deepStrictEqual(errors, ["write failed"]);
     });
+
+    async function captureUncaught(run: () => Promise<void>) {
+        // mocha fails the running test on an uncaught error: record it instead
+        const listeners = process.listeners("uncaughtException");
+        process.removeAllListeners("uncaughtException");
+        const caught: string[] = [];
+        process.on("uncaughtException", (e: Error) => caught.push(e.message));
+        try {
+            await run();
+        } finally {
+            process.removeAllListeners("uncaughtException");
+            listeners.forEach((listener) => process.on("uncaughtException", listener));
+        }
+        return caught;
+    }
+
+    it("should throw the error of a failing write nobody listens to", async () => {
+        const caught = await captureUncaught(async () => {
+            writeData(() => {
+                throw new Error("write failed");
+            }).write("a");
+            await delay(() => {}, 20);
+        });
+
+        deepStrictEqual(caught, ["write failed"]);
+    });
+
+    it("should throw the error given to destroy when nobody listens to it", async () => {
+        const caught = await captureUncaught(async () => {
+            (writeData(() => {}) as NodeJS.WritableStream & {destroy: (error?: Error) => void}).destroy(
+                new Error("destroyed"),
+            );
+            await delay(() => {}, 20);
+        });
+
+        deepStrictEqual(caught, ["destroyed"]);
+    });
 });

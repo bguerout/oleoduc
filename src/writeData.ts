@@ -32,7 +32,15 @@ class ParallelWrite<TInput> extends Writable {
             // as stream.pipeline does. Stryker runs on recent versions only, which never do
             // Stryker disable next-line BooleanLiteral,AssignmentExpression: see above
             (this as unknown as ErrorState)._writableState.errorEmitted = true;
-            this.emit("error", err);
+            try {
+                this.emit("error", err);
+            } catch (e) {
+                // Nobody listens: recent versions ignore an error thrown in _destroy. Throw it out of it, as a native
+                // stream does, so that it is not lost
+                process.nextTick(() => {
+                    throw e;
+                });
+            }
         }
         this.emit("close");
     }

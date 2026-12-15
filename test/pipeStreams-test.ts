@@ -1015,4 +1015,61 @@ describe("pipeStreams", () => {
             deepStrictEqual(emitted, ["write failed"]);
         });
     });
+
+    async function captureUncaught(run: () => Promise<void>) {
+        // mocha fails the running test on an uncaught error: record it instead
+        const listeners = process.listeners("uncaughtException");
+        process.removeAllListeners("uncaughtException");
+        const caught: string[] = [];
+        process.on("uncaughtException", (e: Error) => caught.push(e.message));
+        try {
+            await run();
+        } catch (e) {
+            // Node 12 and previous throw it synchronously, out of the write that fails
+            caught.push((e as Error).message);
+        } finally {
+            process.removeAllListeners("uncaughtException");
+            listeners.forEach((listener) => process.on("uncaughtException", listener));
+        }
+        return caught;
+    }
+
+    function failingWritable() {
+        return new Writable({
+            objectMode: true,
+            write(chunk, encoding, callback) {
+                callback(new Error("write failed"));
+            },
+        });
+    }
+
+    it("should throw the error of a chain nobody listens to, even when its first stream is piped into", async () => {
+        const caught = await captureUncaught(async () => {
+            const source = new PassThrough({objectMode: true});
+            const first = new PassThrough({objectMode: true});
+            source.pipe(first);
+
+            pipeStreams(first, failingWritable());
+            source.write("a");
+            await delay(() => {}, 20);
+        });
+
+        deepStrictEqual(caught, ["write failed"]);
+    });
+
+    it("should give the error to a listener of the first stream when it is piped into", async () => {
+        const errors: string[] = [];
+        const caught = await captureUncaught(async () => {
+            const source = new PassThrough({objectMode: true});
+            const first = new PassThrough({objectMode: true});
+            first.on("error", (e: Error) => errors.push(`first ${e.message}`));
+            source.pipe(first);
+
+            pipeStreams(first, failingWritable());
+            source.write("a");
+            await delay(() => {}, 20);
+        });
+
+        deepStrictEqual([errors, caught], [["first write failed"], []]);
+    });
 });
