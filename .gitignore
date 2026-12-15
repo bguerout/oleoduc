@@ -9,3 +9,4 @@ node_modules/
 .stryker-tmp/
 # Added by code-review-graph
 .code-review-graph/
+.claude/worktrees/
