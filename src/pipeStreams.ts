@@ -29,6 +29,10 @@ export function pipeStreams<TLast extends NodeJS.ReadWriteStream | NodeJS.Writab
         return last as PipeStreamsReturn<TLast>;
     }
 
-    // Its wrapper is a core stream, with its own iterator
-    return wrapStreams(streams, options) as PipeStreamsReturn<TLast>;
+    const wrapper = wrapStreams(streams, options);
+    // The wrapper of a chain is a core stream, with its own iterator: the only stream of a chain is returned as it is
+    if (streams.length === 1 && isReadableStream(wrapper)) {
+        makeIterable(wrapper);
+    }
+    return wrapper as PipeStreamsReturn<TLast>;
 }

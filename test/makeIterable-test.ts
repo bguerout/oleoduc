@@ -43,6 +43,19 @@ describe("makeIterable", () => {
         deepStrictEqual(chunks, ["A", "B"]);
     });
 
+    it("should give an iterator to the only stream, and to it alone", async () => {
+        const only = transformData((data: string) => data);
+        only.end("a");
+        const chain = pipeStreams(new PassThrough({objectMode: true}), new PassThrough({objectMode: true}));
+
+        const chunks = [];
+        for await (const chunk of pipeStreams(only)) {
+            chunks.push(chunk);
+        }
+
+        deepStrictEqual([chunks, Object.prototype.hasOwnProperty.call(chain, Symbol.asyncIterator)], [["a"], false]);
+    });
+
     it("should iterate over a binary pipeStreams without splitting its content", async () => {
         const readable = new Readable({read() {}});
         readable.push("abc");

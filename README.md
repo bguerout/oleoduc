@@ -204,6 +204,8 @@ await oleoduc(
 
 Allows multiple streams to be processed one after the other.
 
+Destroying the returned stream destroys the current stream and those not consumed yet.
+
 #### Parameters
 
 - `streams`: A list of streams or a function returning the next stream to process or `null` when no more streams
@@ -352,6 +354,8 @@ await oleoduc(
 
 Allows chunks of multiple streams to be processed in no particular order.
 
+Destroying the returned stream destroys the streams it merges.
+
 #### Parameters
 
 - `streams`: A list of streams
@@ -463,17 +467,25 @@ await oleoduc(
 
 ## pipeStreams(...streams, [options])
 
-Pipe streams together and forwards errors
+Pipes streams together, as `stream.pipeline` does, and returns a single stream that stands for the chain.
 
-If the last stream is readable, the returned stream will be iterable
-
-When the first stream is writable and the last one readable, the returned stream emits `finish` once every chunk has
-gone through the last stream. As for a `Transform`, its output must be read for it to finish.
-
-When the first stream is writable and the last one only writable, such as `writeData`, the returned stream is a new
-writable stream: it emits `finish` once the last stream has finished, so that `oleoduc` or `stream.pipeline` wait for
-every write. It emits the errors of the chain; when nobody listens for `error` on it, the listeners of the first stream
-get the errors of the other streams instead.
+- When a stream fails, every stream of the chain is destroyed, the source included (a database cursor, a file), and the
+  returned stream emits `error` once, then `close`. Do not reuse a stream after a failure.
+- When the first stream is only readable, the returned stream is the last one. When it is writable, it is a new stream:
+  it writes to the first stream, and reads the last one if it is readable (the stream emits `finish` once every chunk
+  has gone through the last stream, and as for a `Transform` its output must be read for it to finish), or finishes with
+  the last one when it is only writable (such as `writeData`), so that `oleoduc` or `stream.pipeline` wait for every write.
+- When the stream is destroyed, by its consumer or by an `oleoduc` that fails, every stream of the chain is destroyed.
+  A last stream destroyed before its end fails the chain with `ERR_STREAM_PREMATURE_CLOSE`.
+- When nobody listens for `error` on the returned stream, the listeners of the first stream get the error; if there is
+  none either, it is thrown.
+- When an http response is given last and the chain fails before anything is sent, the response is not destroyed:
+  listen to `error` and answer it (a 500). Once something is sent, it is destroyed, which tells the client that its body
+  is incomplete.
+- If the last stream is readable, the returned stream is iterable. Leaving the loop before the end (`break`) destroys
+  the chain, the source included.
+- `process.stdout` and `process.stderr` can be given last: they are written to and never ended. A stream of the old API
+  (`through`, `slow-stream`...) can be part of the chain.
 
 #### Parameters
 
@@ -726,6 +738,8 @@ await oleoduc(
 ## transformStream([options])
 
 Allows chunks of a sub-stream to be streamed as if each was part of the source
+
+Destroying the returned stream destroys the sub-stream.
 
 #### Parameters
 
