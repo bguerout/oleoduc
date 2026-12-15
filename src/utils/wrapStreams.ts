@@ -1,8 +1,14 @@
-import {PassThrough, TransformOptions} from "stream";
+import {PassThrough, TransformOptions, Writable} from "stream";
 import {Duplexer} from "./Duplexer.ts";
+import {WritableChain} from "./WritableChain.ts";
 import {isReadableStream} from "./isReadableStream.ts";
 import {isWritableStream} from "./isWriteableStream.ts";
 import {AnyStream} from "../types.ts";
+
+// A stream of the old API can be readable without read(): it cannot be the output of a chain
+function isLegacyReadable(stream: AnyStream) {
+    return (stream as {readable?: unknown}).readable === true;
+}
 
 export function wrapStreams(streams: AnyStream[], options: TransformOptions = {}) {
     if (streams.length === 0) {
@@ -17,6 +23,8 @@ export function wrapStreams(streams: AnyStream[], options: TransformOptions = {}
         wrapper = first;
     } else if (isWritableStream(first) && isReadableStream(last)) {
         wrapper = new Duplexer(first, last, options);
+    } else if (isWritableStream(first) && !isLegacyReadable(last)) {
+        wrapper = new WritableChain(first as Writable, last as Writable, options);
     } else if (isWritableStream(first)) {
         wrapper = first;
     } else if (isReadableStream(first)) {

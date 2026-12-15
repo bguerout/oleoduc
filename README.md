@@ -428,6 +428,10 @@ If the last stream is readable, the returned stream will be iterable
 When the first stream is writable and the last one readable, the returned stream emits `finish` once every chunk has
 gone through the last stream. As for a `Transform`, its output must be read for it to finish.
 
+When the first stream is writable and the last one only writable, such as `writeData`, the returned stream is a new
+writable stream: it emits `finish` once the last stream has finished, so that `oleoduc` or `stream.pipeline` wait for
+every write.
+
 #### Parameters
 
 - `streams`: A list of streams to pipe together

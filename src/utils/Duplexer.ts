@@ -1,10 +1,8 @@
 import {Duplex, DuplexOptions, Readable, Writable} from "stream";
+import {finishAfter} from "./finishAfter.ts";
 
 type DuplexerCallback = (error?: Error | null) => void;
-type StreamState = {
-    _readableState: {autoDestroy?: boolean; endEmitted: boolean};
-    _writableState?: {finished: boolean};
-};
+type StreamState = {_readableState: {autoDestroy?: boolean; endEmitted: boolean}};
 
 function stateOf(stream: unknown) {
     return stream as StreamState;
@@ -58,22 +56,8 @@ export class Duplexer extends Duplex {
         this.input.write(chunk, encoding, callback);
     }
     _final(callback: DuplexerCallback) {
-        // Finished once the data has gone through the whole chain, not only through the input,
-        // or once the output has been closed: it will never finish then
-        let called = false;
-        const done = () => {
-            if (!called) {
-                called = true;
-                callback();
-            }
-        };
-        const outputState = stateOf(this.output)._writableState;
-        if (this.outputClosed || (outputState && outputState.finished)) {
-            done();
-        } else {
-            this.output.once("finish", done);
-            this.output.once("close", done);
-        }
+        // Finished once the data has gone through the whole chain, not only through the input
+        finishAfter(this.output, this.outputClosed, () => callback());
         this.input.end();
     }
     _read() {

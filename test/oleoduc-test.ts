@@ -1,5 +1,5 @@
 import {deepStrictEqual, fail, strictEqual} from "assert";
-import {PassThrough, Stream, Transform} from "stream";
+import {PassThrough, Stream, Transform, pipeline} from "stream";
 import {assertErrorMessage, createStream, delay, streamArray} from "./testUtils.ts";
 import {pipeStreams, oleoduc, transformData, writeData} from "../src/index.ts";
 
@@ -201,5 +201,42 @@ describe("oleoduc", () => {
         await delay(() => {}, 20);
 
         strictEqual(finished, true);
+    });
+
+    it("should resolve once every write of a pipeStreams given last is done", async () => {
+        const written: string[] = [];
+
+        await oleoduc(
+            streamArray(["a", "b", "c"]),
+            pipeStreams(
+                transformData((data: string) => data.toUpperCase()),
+                writeData(async (data: string) => {
+                    await delay(() => {}, 10);
+                    written.push(data);
+                }),
+            ),
+        );
+
+        deepStrictEqual(written, ["A", "B", "C"]);
+    });
+
+    it("should let stream.pipeline wait for every write of a pipeStreams given last", async () => {
+        const written: string[] = [];
+
+        await new Promise((resolve, reject) =>
+            pipeline(
+                streamArray(["a", "b", "c"]),
+                pipeStreams(
+                    new PassThrough({objectMode: true}),
+                    writeData(async (data: string) => {
+                        await delay(() => {}, 10);
+                        written.push(data);
+                    }),
+                ),
+                (err) => (err ? reject(err) : resolve(undefined)),
+            ),
+        );
+
+        deepStrictEqual(written, ["a", "b", "c"]);
     });
 });
