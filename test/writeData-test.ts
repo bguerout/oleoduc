@@ -236,6 +236,19 @@ describe("writeData", () => {
         deepStrictEqual(events, ["close"]);
     });
 
+    it("should emit the error given to destroy once destroy has returned, as a native stream does", async () => {
+        const writable = writeData(() => {}) as NodeJS.WritableStream & {destroy: (error?: Error) => void};
+        const events: string[] = [];
+        writable.on("error", (e: Error) => events.push(`error ${e.message}`));
+        writable.on("close", () => events.push("close"));
+
+        writable.destroy(new Error("destroyed"));
+        events.push("destroy returned");
+        await delay(() => {}, 20);
+
+        deepStrictEqual(events, ["destroy returned", "error destroyed", "close"]);
+    });
+
     it("should emit a single error then close once when a write fails", async () => {
         const writable = writeData(() => {
             throw new Error("write failed");
