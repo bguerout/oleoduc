@@ -1,3 +1,4 @@
+import {PassThrough, Readable} from "stream";
 import {deepStrictEqual, fail} from "assert";
 import {assertErrorMessage, createStream} from "./testUtils.ts";
 import {toAsyncIterator} from "../src/utils/toAsyncIterator.ts";
@@ -17,6 +18,34 @@ describe("toAsyncIterator", () => {
         }
 
         deepStrictEqual(chunks, ["a", "b", "c"]);
+    });
+
+    it("should yield the chunks of a binary stream as they are, not byte by byte", async () => {
+        const readable = new Readable({read() {}});
+        readable.push("abcdef");
+        readable.push(null);
+
+        const chunks: string[] = [];
+        for await (const chunk of toAsyncIterator(readable)) {
+            chunks.push(chunk.toString());
+        }
+
+        deepStrictEqual(chunks, ["abcdef"]);
+    });
+
+    it("should iterate over a binary pipeStreams without splitting its content", async () => {
+        const readable = new Readable({read() {}});
+        readable.push("abc");
+        readable.push("def");
+        readable.push(null);
+
+        const chunks: Buffer[] = [];
+        for await (const chunk of pipeStreams(readable, new PassThrough(), {objectMode: false})) {
+            chunks.push(Buffer.from(chunk));
+        }
+
+        deepStrictEqual(Buffer.concat(chunks).toString(), "abcdef");
+        deepStrictEqual(chunks.length <= 2, true);
     });
 
     it("iterator should honor error", async () => {

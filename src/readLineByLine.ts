@@ -1,12 +1,18 @@
+import {StringDecoder} from "string_decoder";
 import {accumulateData} from "./accumulateData.ts";
 import {flattenArray} from "./flattenArray.ts";
 import {pipeStreams} from "./pipeStreams.ts";
 
 export function readLineByLine() {
+    // Keeps the bytes of a character split between two chunks until its end comes
+    const decoder = new StringDecoder("utf8");
+
     return pipeStreams(
-        accumulateData<string, string[]>(
-            (acc, data: string, flush) => {
-                const lines = data.toString().split(/\r?\n/);
+        accumulateData<unknown, string[], string>(
+            (acc, data, flush) => {
+                // The writable side is in object mode and accepts any value: only bytes need the decoder
+                const text = Buffer.isBuffer(data) ? decoder.write(data) : String(data);
+                const lines = text.split(/\r?\n/);
                 const rest = lines.pop() || "";
 
                 if (lines.length > 0) {
@@ -20,7 +26,10 @@ export function readLineByLine() {
             {
                 accumulator: "",
                 // The last line has no line break: push it, even when the last chunk had complete lines
-                finalize: (rest) => (rest !== "" ? [rest] : undefined),
+                finalize: (rest) => {
+                    const last = rest + decoder.end();
+                    return last !== "" ? [last] : undefined;
+                },
                 readableObjectMode: true,
                 writableObjectMode: false,
             },

@@ -40,4 +40,17 @@ function groupDataLegacy({ size = 1 } = {}) {
 |---|---|
 | The last line without a line break is pushed even when it comes in the same chunk as a line break (`"ab\nhi"` gave `["ab"]`, now `["ab", "hi"]`) | Remove any workaround that read the last line separately. |
 | No empty line `""` is pushed on an empty source | Remove the code that ignored this empty line. |
+| A character split between two chunks (a multi-byte UTF-8 character, such as `é` or an emoji) is no longer replaced by `�` | Nothing: remove any workaround that read the source with `setEncoding("utf8")` to avoid it. |
 | No empty line `""` is pushed when an empty chunk is written last directly into the stream (`write("ab\n"); write("")` gave `["ab", ""]`, now `["ab"]`; unchanged through a pipe, which drops empty chunks) | Remove the code that ignored this empty line. |
+
+## writeData
+
+| Change | What to do |
+|---|---|
+| With `parallel`, a new write starts as soon as any running write ends, instead of waiting for the oldest one: writes still never exceed `parallel` at the same time | Nothing, unless your callback relied on a write starting only after every older write had ended: then use `parallel: 1`. |
+
+## Iterating with `for await` (pipeStreams, mergeStreams)
+
+| Change | What to do |
+|---|---|
+| On a binary stream (`objectMode: false`), each iteration yields the data buffered so far instead of a single byte (a 1 KB chunk gave 1024 one-byte Buffers, now a single Buffer) | If your loop expected one byte per iteration, iterate over the bytes of each chunk (`for (const byte of chunk)`). Object streams still yield one object per iteration. |

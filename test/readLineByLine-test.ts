@@ -1,5 +1,5 @@
 import {deepStrictEqual} from "assert";
-import {createStream} from "./testUtils.ts";
+import {createStream, streamArray} from "./testUtils.ts";
 import {oleoduc, readLineByLine, writeData} from "../src/index.ts";
 
 describe("readLineByLine", () => {
@@ -22,6 +22,64 @@ describe("readLineByLine", () => {
                 deepStrictEqual(result, ["abc", "def", "ghi"]);
                 done();
             });
+    });
+
+    it("should not break a character split between two chunks", async () => {
+        const result: string[] = [];
+        const bytes = Buffer.from("é\nà\n");
+
+        await oleoduc(
+            streamArray([bytes.subarray(0, 1), bytes.subarray(1, 4), bytes.subarray(4)]),
+            readLineByLine(),
+            writeData((data: string) => {
+                result.push(data);
+            }),
+        );
+
+        deepStrictEqual(result, ["é", "à"]);
+    });
+
+    it("should not break a 4 bytes character split into many chunks, on the last line", async () => {
+        const result: string[] = [];
+        const bytes = Buffer.from("ab\n😀");
+
+        await oleoduc(
+            streamArray([bytes.subarray(0, 4), bytes.subarray(4, 5), bytes.subarray(5)]),
+            readLineByLine(),
+            writeData((data: string) => {
+                result.push(data);
+            }),
+        );
+
+        deepStrictEqual(result, ["ab", "😀"]);
+    });
+
+    it("should read chunks that are neither strings nor buffers as text", async () => {
+        const result: string[] = [];
+
+        await oleoduc(
+            streamArray([12, "\n", 34]),
+            readLineByLine(),
+            writeData((data: string) => {
+                result.push(data);
+            }),
+        );
+
+        deepStrictEqual(result, ["12", "34"]);
+    });
+
+    it("should end with a replacement character when the source stops in the middle of a character", async () => {
+        const result: string[] = [];
+
+        await oleoduc(
+            streamArray([Buffer.from("ab\n"), Buffer.from([0xc3])]),
+            readLineByLine(),
+            writeData((data: string) => {
+                result.push(data);
+            }),
+        );
+
+        deepStrictEqual(result, ["ab", "�"]);
     });
 
     it("can read a stream line by line (CRLF)", (done) => {
