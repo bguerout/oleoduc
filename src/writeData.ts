@@ -5,11 +5,11 @@ export type WriteDataCallback<TInput> = (data: TInput) => void | unknown;
 
 type ParallelOnWrite<TInput> = (chunk: TInput, callback: (e?: Error | null) => void) => void;
 type ParallelOnDrain = () => void;
+type ErrorState = {_writableState: {errorEmitted: boolean}};
 
 class ParallelWrite<TInput> extends Writable {
     private _maxParallel: number;
     private _onWrite: ParallelOnWrite<TInput>;
-    private _destroyed: boolean;
     private _flushed: boolean;
     private _running: number;
     private _ondrain: ParallelOnDrain | null;
@@ -20,18 +20,18 @@ class ParallelWrite<TInput> extends Writable {
         super({...opts, highWaterMark: opts.highWaterMark || Math.max(maxParallel, 16)});
         this._maxParallel = maxParallel;
         this._onWrite = onWrite;
-        this._destroyed = false;
         this._flushed = false;
         this._running = 0;
         this._ondrain = null;
     }
 
     _destroy(err: Error | null) {
-        // Stryker disable next-line ConditionalExpression: destroy() already calls _destroy only once
-        if (this._destroyed) return;
-        this._destroyed = true;
         // Emitted at once: Node 13 and previous unpipe a stream on close, and a write in between would fail
         if (err) {
+            // Marked as Node does: Node 13 and previous emit the error again when destroyed a second time with it,
+            // as stream.pipeline does. Stryker runs on recent versions only, which never do
+            // Stryker disable next-line BooleanLiteral,AssignmentExpression: see above
+            (this as unknown as ErrorState)._writableState.errorEmitted = true;
             this.emit("error", err);
         }
         this.emit("close");
@@ -41,10 +41,12 @@ class ParallelWrite<TInput> extends Writable {
         this._running++;
 
         this._onWrite(chunk, (err) => {
-            if (this._destroyed) return;
+            // Once destroyed, recent versions (the only ones Stryker runs on) ignore a second destroy and a write callback
+            // Stryker disable next-line ConditionalExpression: see above
+            if (this.destroyed) return;
             if (err) {
-                this.emit("error", err);
-                this.destroy();
+                // _destroy emits the error, once even when a listener destroys the stream with it
+                this.destroy(err);
                 return;
             }
             // Nothing is emitted by a writable: a write that ends frees a slot, whatever its position

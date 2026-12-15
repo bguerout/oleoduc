@@ -1,6 +1,7 @@
 import {deepStrictEqual, fail, strictEqual} from "assert";
 import {assertErrorMessage, createStream, delay, streamArray} from "./testUtils.ts";
 import {oleoduc, writeData} from "../src/index.ts";
+import {pipeline, Readable} from "stream";
 
 describe("writeData", () => {
     it("should not wait for a slow write to start the next ones when parallel", async () => {
@@ -261,5 +262,22 @@ describe("writeData", () => {
         } catch (e) {
             assertErrorMessage(e, "destroyed");
         }
+    });
+
+    it("should emit a single error when a write fails inside stream.pipeline", async () => {
+        const writable = writeData(() => {
+            throw new Error("write failed");
+        });
+        const errors: string[] = [];
+        writable.on("error", (e: Error) => errors.push(e.message));
+
+        // stream.pipeline destroys the stream with the error it has just emitted
+        const failure = await new Promise((resolve) =>
+            pipeline(streamArray([1, 2]) as Readable, writable as never, resolve),
+        );
+        await delay(() => {}, 20);
+
+        assertErrorMessage(failure, "write failed");
+        deepStrictEqual(errors, ["write failed"]);
     });
 });

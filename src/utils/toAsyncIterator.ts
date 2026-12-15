@@ -41,8 +41,9 @@ export async function* toAsyncIterator(stream: NodeJS.ReadableStream) {
         }
     } finally {
         // Left before its end (break, return, an error), as the native iterator of a stream does
-        if (!ended) {
-            (stream as Readable).destroy();
+        const destroy = (stream as Readable).destroy;
+        if (!ended && typeof destroy === "function") {
+            destroy.call(stream);
         }
     }
 }

@@ -237,4 +237,19 @@ describe("toAsyncIterator", () => {
             ],
         );
     });
+
+    it("should leave the loop with break over a stream without destroy", async () => {
+        const readable = endlessStream();
+        (readable as unknown as {destroy: undefined}).destroy = undefined;
+
+        const chunks = [];
+        for await (const chunk of toAsyncIterator(readable)) {
+            chunks.push(chunk);
+            if ((chunk as unknown) === 1) {
+                break;
+            }
+        }
+
+        deepStrictEqual(chunks, [0, 1]);
+    });
 });
