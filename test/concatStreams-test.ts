@@ -1,4 +1,4 @@
-import {deepStrictEqual, fail} from "assert";
+import {deepStrictEqual, fail, rejects} from "assert";
 import {concatStreams, oleoduc, writeData} from "../src/index.ts";
 import {assertErrorMessage, delay, streamArray} from "./testUtils.ts";
 import {Readable} from "stream";
@@ -20,7 +20,7 @@ describe("concatStreams", () => {
     it("can concat streams (next function)", (done) => {
         let result = "";
         const array = [streamArray(["andré"]), streamArray(["bruno"])];
-        const next = () => array.shift() as Readable;
+        const next = () => array.shift() as unknown as Readable;
 
         concatStreams(next)
             .pipe(writeData((data) => (result += data)))
@@ -147,5 +147,112 @@ describe("concatStreams", () => {
         }
 
         deepStrictEqual(result, ["andré"]);
+    });
+
+    it("should destroy the current stream and the ones not consumed yet when it is destroyed", async () => {
+        const current = new Readable({objectMode: true, read() {}});
+        const waiting = streamArray(["b"]);
+        const concatenated = concatStreams(current, waiting) as unknown as Readable;
+
+        concatenated.destroy();
+        await delay(() => {}, 10);
+
+        deepStrictEqual([current.destroyed, waiting.destroyed], [true, true]);
+    });
+
+    it("should not ask for the next stream once it is destroyed", async () => {
+        const first = new Readable({objectMode: true, read() {}});
+        let calls = 0;
+        const concatenated = concatStreams(() => {
+            calls++;
+            return calls === 1 ? first : null;
+        }) as unknown as Readable;
+
+        await delay(() => {}, 10);
+        concatenated.destroy();
+        first.push(null);
+        await delay(() => {}, 20);
+
+        deepStrictEqual([calls, first.destroyed], [1, true]);
+    });
+
+    it("should destroy the stream a next function resolves with once it is destroyed", async () => {
+        const late = new Readable({objectMode: true, read() {}});
+        const concatenated = concatStreams(async () => {
+            await delay(() => {}, 10);
+            return late;
+        }) as unknown as Readable;
+
+        concatenated.destroy();
+        await delay(() => {}, 30);
+
+        deepStrictEqual([late.destroyed, late.readableFlowing], [true, null]);
+    });
+
+    it("should not emit the error of a stream once it is destroyed", async () => {
+        const source = new Readable({objectMode: true, read() {}});
+        const concatenated = concatStreams(source) as unknown as Readable;
+        const errors: Error[] = [];
+        concatenated.on("error", (e) => errors.push(e));
+
+        await delay(() => {}, 10);
+        concatenated.destroy();
+        source.emit("error", new Error("boom"));
+
+        deepStrictEqual(errors, []);
+    });
+
+    it("should leave the streams already consumed alone when it is destroyed", async () => {
+        const consumed = new Readable({objectMode: true, autoDestroy: false, read() {}});
+        consumed.push(null);
+        const current = new Readable({objectMode: true, read() {}});
+        const concatenated = concatStreams(consumed, current) as unknown as Readable;
+        concatenated.resume();
+
+        await delay(() => {}, 10);
+        concatenated.destroy();
+
+        deepStrictEqual([consumed.destroyed, current.destroyed], [false, true]);
+    });
+
+    it("should not fail when a next function resolves with no stream once it is destroyed", async () => {
+        const concatenated = concatStreams(async () => {
+            await delay(() => {}, 10);
+            return null;
+        }) as unknown as Readable;
+        const errors: Error[] = [];
+        concatenated.on("error", (e) => errors.push(e));
+
+        concatenated.destroy();
+        await delay(() => {}, 30);
+
+        deepStrictEqual([concatenated.destroyed, errors], [true, []]);
+    });
+
+    it("should close once it is destroyed", async () => {
+        const concatenated = concatStreams(streamArray(["a"])) as unknown as Readable;
+        const close = new Promise((resolve) => concatenated.on("close", resolve));
+
+        concatenated.destroy();
+
+        await close;
+    });
+
+    it("should emit the error of a stream once in a chain", async () => {
+        const bad = new Readable({objectMode: true, read() {}});
+        const concatenated = concatStreams(bad, streamArray(["a"]));
+        const errors: string[] = [];
+        concatenated.on("error", (e: Error) => errors.push(e.message));
+        setTimeout(() => bad.destroy(new Error("inner")), 5);
+
+        await rejects(
+            oleoduc(
+                concatenated,
+                writeData(() => {}),
+            ),
+            /inner/,
+        );
+
+        deepStrictEqual(errors, ["inner"]);
     });
 });

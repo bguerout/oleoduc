@@ -203,6 +203,8 @@ await oleoduc(
 
 Allows multiple streams to be processed one after the other.
 
+Destroying the returned stream destroys the current stream and those not consumed yet.
+
 #### Parameters
 
 - `streams`: A list of streams or a function returning the next stream to process or `null` when no more streams
@@ -349,6 +351,8 @@ await oleoduc(
 
 Allows chunks of multiple streams to be processed in no particular order.
 
+Destroying the returned stream destroys the streams it merges.
+
 #### Parameters
 
 - `streams`: A list of streams
@@ -373,19 +377,30 @@ await oleoduc(
 
 ## oleoduc(...streams, [options])
 
-Pipe streams together and returns a promise, resolved once the last stream has finished and rejected on the first
-error of any stream.
+Pipe streams together and returns a promise, resolved once the last stream has finished.
 
-It is the same as nodejs
-core [pipeline](https://nodejs.org/api/stream.html#stream_stream_pipeline_source_transforms_destination_callback) 
-but with better error handling.
+It is built on nodejs
+[stream.promises.pipeline](https://nodejs.org/api/stream.html#streampipelinesource-transforms-destination-options):
+when a stream fails, the promise rejects with its error and every stream of the chain is destroyed, the source included
+(a file, a database cursor). Do not reuse a stream after a failure.
+
+The promise also rejects with `ERR_STREAM_PREMATURE_CLOSE` when the last stream closes before its end (a client that
+cuts a download).
 
 #### Parameters
 
-- `streams`: A list of streams to pipe together
+- `streams`: A list of streams to pipe together. A stage can also be an async generator function, which receives the
+  data of the previous stage and yields the data of the next one.
 - `options`:
-    - `*`: The rest of the options is passed
-      to [stream.Transform](https://nodejs.org/api/stream.html#stream_class_stream_transform)
+    - `signal`: An `AbortSignal`: once aborted, every stream is destroyed and the promise rejects with an `AbortError`
+
+Stream options (`objectMode`, `highWaterMark`...) are set on each stream, not on `oleoduc`.
+
+When the last stream is `process.stdout` or `process.stderr`, it is written to but not ended.
+
+When the last stream is an http response, a chain that fails before anything is sent leaves it untouched, so that
+you can answer an error (a 500). Once something is sent, the response is destroyed, which tells the client that its body
+is incomplete.
 
 #### Examples
 
@@ -417,19 +432,58 @@ try {
 }
 ```
 
+Stop a chain
+
+```js
+const { oleoduc, writeData } = require("oleoduc");
+
+const controller = new AbortController();
+setTimeout(() => controller.abort(), 1000);
+
+await oleoduc(
+  source,
+  writeData((obj) => console.log(obj)),
+  { signal: controller.signal }
+); // rejects with an AbortError once aborted
+```
+
+Use an async generator as a stage
+
+```js
+const { oleoduc, writeData } = require("oleoduc");
+
+await oleoduc(
+  source,
+  async function* (data) {
+    for await (const obj of data) {
+      yield obj.name;
+    }
+  },
+  writeData((name) => console.log(name))
+);
+```
+
 ## pipeStreams(...streams, [options])
 
-Pipe streams together and forwards errors
+Pipes streams together, as `stream.pipeline` does, and returns a single stream that stands for the chain.
 
-If the last stream is readable, the returned stream will be iterable
-
-When the first stream is writable and the last one readable, the returned stream emits `finish` once every chunk has
-gone through the last stream. As for a `Transform`, its output must be read for it to finish.
-
-When the first stream is writable and the last one only writable, such as `writeData`, the returned stream is a new
-writable stream: it emits `finish` once the last stream has finished, so that `oleoduc` or `stream.pipeline` wait for
-every write. It emits the errors of the chain; when nobody listens for `error` on it, the listeners of the first stream
-get the errors of the other streams instead.
+- When a stream fails, every stream of the chain is destroyed, the source included (a database cursor, a file), and the
+  returned stream emits `error` once, then `close`. Do not reuse a stream after a failure.
+- When the first stream is only readable, the returned stream is the last one. When it is writable, it is a new stream:
+  it writes to the first stream, and reads the last one if it is readable (the stream emits `finish` once every chunk
+  has gone through the last stream, and as for a `Transform` its output must be read for it to finish), or finishes with
+  the last one when it is only writable (such as `writeData`), so that `oleoduc` or `stream.pipeline` wait for every write.
+- When the stream is destroyed, by its consumer or by an `oleoduc` that fails, every stream of the chain is destroyed.
+  A last stream destroyed before its end fails the chain with `ERR_STREAM_PREMATURE_CLOSE`.
+- When nobody listens for `error` on the returned stream, the listeners of the first stream get the error; if there is
+  none either, it is thrown.
+- When an http response is given last and the chain fails before anything is sent, the response is not destroyed:
+  listen to `error` and answer it (a 500). Once something is sent, it is destroyed, which tells the client that its body
+  is incomplete.
+- If the last stream is readable, the returned stream is iterable. Leaving the loop before the end (`break`) destroys
+  the chain, the source included.
+- `process.stdout` and `process.stderr` can be given last: they are written to and never ended. A stream of the old API
+  (`through`, `slow-stream`...) can be part of the chain.
 
 #### Parameters
 
@@ -437,7 +491,9 @@ get the errors of the other streams instead.
 - `options`:
     - `*`: The rest of the options is passed
       to [stream.Transform](https://nodejs.org/api/stream.html#stream_class_stream_transform), or
-      to [stream.Writable](https://nodejs.org/api/stream.html#class-streamwritable) when the last stream is only writable
+      to [stream.Writable](https://nodejs.org/api/stream.html#class-streamwritable) when the last stream is only writable.
+      They only apply to the stream created for the chain, when its first stream is writable: with a first stream only
+      readable, the last stream is returned as it is
 
 #### Examples
 
@@ -692,6 +748,8 @@ await oleoduc(
 
 Allows chunks of a sub-stream to be streamed as if each was part of the source
 
+Destroying the returned stream destroys the sub-stream.
+
 #### Parameters
 
 - `callback`: a function with signature `function(data)` that must return a readable stream (can be a promise). The
@@ -766,8 +824,9 @@ await oleoduc(
 
 ## writeToStdout()
 
-Allows data to be written to the standard output. Unlike `process.stdout`, which is never ended, the stream it returns
-finishes once every chunk has been written: `oleoduc` resolves.
+Allows data to be written to the standard output. The stream it returns finishes once every chunk has been written.
+
+`process.stdout` can also be given last to `oleoduc` or `pipeStreams`: it is written to and never ended.
 
 Its chunks must be strings or buffers.
 

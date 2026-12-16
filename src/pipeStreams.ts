@@ -2,8 +2,9 @@ import {Readable, TransformOptions} from "stream";
 import {parseArgs} from "./utils/parseArgs.ts";
 import {wrapStreams} from "./utils/wrapStreams.ts";
 import {isReadableStream} from "./utils/isReadableStream.ts";
-import {decorateWithAsyncIterator} from "./utils/decorateWithAsyncIterator.ts";
-import {pipeStreamsTogether} from "./utils/pipeStreamsTogether.ts";
+import {makeIterable} from "./utils/makeIterable.ts";
+import {isWritableStream} from "./utils/isWriteableStream.ts";
+import {pipeReadableFirst} from "./utils/pipeReadableFirst.ts";
 import {AnyStream, PipeableStreams} from "./types.ts";
 
 export type PipeStreamsOptions = TransformOptions;
@@ -20,13 +21,18 @@ export function pipeStreams<TLast extends NodeJS.ReadWriteStream | NodeJS.Writab
 ): PipeStreamsReturn<TLast> {
     const {params: streams, options} = parseArgs<AnyStream, PipeStreamsOptions>(args);
 
-    const {last, wrapper} = wrapStreams(streams, options);
-
-    if (isReadableStream(last)) {
-        decorateWithAsyncIterator(wrapper as Readable);
+    if (streams.length > 1 && !isWritableStream(streams[0])) {
+        const last = pipeReadableFirst(streams);
+        if (isReadableStream(last)) {
+            makeIterable(last);
+        }
+        return last as PipeStreamsReturn<TLast>;
     }
 
-    pipeStreamsTogether(streams, wrapper);
-
+    const wrapper = wrapStreams(streams, options);
+    // The wrapper of a chain is a core stream, with its own iterator: the only stream of a chain is returned as it is
+    if (streams.length === 1 && isReadableStream(wrapper)) {
+        makeIterable(wrapper);
+    }
     return wrapper as PipeStreamsReturn<TLast>;
 }

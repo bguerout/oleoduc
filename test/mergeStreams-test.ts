@@ -1,4 +1,4 @@
-import {deepStrictEqual, fail, ok} from "assert";
+import {deepStrictEqual, fail, ok, rejects} from "assert";
 import {Readable} from "stream";
 import {mergeStreams, oleoduc, writeData} from "../src/index.ts";
 import {assertErrorMessage, delay, streamArray} from "./testUtils.ts";
@@ -124,18 +124,8 @@ describe("mergeStreams", () => {
         deepStrictEqual(warnings, []);
     });
 
-    it("should iterate over the merged stream with the library iterator", () => {
+    it("should leave the native iterator to the merged stream", () => {
         const merged = mergeStreams(streamArray(["a"]), streamArray(["b"]));
-
-        ok(Object.prototype.hasOwnProperty.call(merged, Symbol.asyncIterator));
-    });
-
-    it("should keep the native iterator when the last stream is not readable", async () => {
-        const ended = streamArray([]);
-        ended.resume();
-        await new Promise((resolve) => ended.on("end", resolve));
-
-        const merged = mergeStreams(streamArray(["a"]), ended);
 
         ok(!Object.prototype.hasOwnProperty.call(merged, Symbol.asyncIterator));
     });
@@ -167,5 +157,83 @@ describe("mergeStreams", () => {
         } catch (e) {
             assertErrorMessage(e, "boom");
         }
+    });
+
+    it("should destroy the streams it merges when it is destroyed", async () => {
+        const first = streamArray(["a"]);
+        const second = new Readable({objectMode: true, read() {}});
+        const merged = mergeStreams(first, second) as Readable;
+
+        merged.destroy();
+        await delay(() => {}, 10);
+
+        deepStrictEqual([first.destroyed, second.destroyed], [true, true]);
+    });
+
+    it("should destroy the stream of a function that resolves once it is destroyed", async () => {
+        const late = new Readable({objectMode: true, read() {}});
+        const merged = mergeStreams((async () => {
+            await delay(() => {}, 10);
+            return late;
+        }) as unknown as NodeJS.ReadableStream) as Readable;
+
+        merged.destroy();
+        await delay(() => {}, 30);
+
+        deepStrictEqual([late.destroyed, late.readableFlowing], [true, null]);
+    });
+
+    it("should not emit the error of a stream once it is destroyed", async () => {
+        const source = new Readable({objectMode: true, read() {}});
+        const merged = mergeStreams(source) as Readable;
+        const errors: Error[] = [];
+        merged.on("error", (e) => errors.push(e));
+
+        merged.destroy();
+        source.emit("error", new Error("boom"));
+
+        deepStrictEqual(errors, []);
+    });
+
+    it("should not end once it is destroyed", async () => {
+        const source = new Readable({objectMode: true, read() {}});
+        const merged = mergeStreams(source) as Readable;
+        const events: string[] = [];
+        merged.on("end", () => events.push("end"));
+        merged.on("finish", () => events.push("finish"));
+
+        merged.destroy();
+        source.push(null);
+        merged.resume();
+        await delay(() => {}, 20);
+
+        deepStrictEqual(events, []);
+    });
+
+    it("should close once it is destroyed", async () => {
+        const merged = mergeStreams(streamArray(["a"])) as Readable;
+        const close = new Promise((resolve) => merged.on("close", resolve));
+
+        merged.destroy();
+
+        await close;
+    });
+
+    it("should emit the error of a stream once in a chain", async () => {
+        const bad = new Readable({objectMode: true, read() {}});
+        const merged = mergeStreams(streamArray(["a"]), bad);
+        const errors: string[] = [];
+        merged.on("error", (e: Error) => errors.push(e.message));
+        setTimeout(() => bad.destroy(new Error("inner")), 5);
+
+        await rejects(
+            oleoduc(
+                merged,
+                writeData(() => {}),
+            ),
+            /inner/,
+        );
+
+        deepStrictEqual(errors, ["inner"]);
     });
 });

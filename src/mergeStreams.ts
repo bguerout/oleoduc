@@ -1,5 +1,4 @@
-import {PassThrough, Transform, StreamOptions} from "stream";
-import {decorateWithAsyncIterator} from "./utils/decorateWithAsyncIterator.ts";
+import {PassThrough, Readable, Transform, StreamOptions} from "stream";
 import {parseArgs} from "./utils/parseArgs.ts";
 
 export function mergeStreams(
@@ -8,8 +7,15 @@ export function mergeStreams(
         | [...streams: NodeJS.ReadableStream[], options: StreamOptions<Transform>]
 ): NodeJS.ReadableStream {
     const {params: streams, options} = parseArgs(args);
-    const last = streams[streams.length - 1];
-    const passThrough = new PassThrough(options);
+    const held: Readable[] = [];
+    const passThrough = new PassThrough({
+        ...options,
+        destroy(error, callback) {
+            // The streams it merges are of no use anymore
+            held.forEach((stream) => stream.destroy());
+            callback(error);
+        },
+    });
     passThrough.setMaxListeners(0);
     let cpt = streams.length;
 
@@ -18,11 +24,17 @@ export function mergeStreams(
     }
 
     // A stream function that throws or rejects fails the stream
-    streams.forEach((s) => pipeStream(s).catch((e: Error) => passThrough.emit("error", e)));
+    streams.forEach((s) => pipeStream(s).catch((e: Error) => passThrough.destroy(e)));
 
     async function pipeStream(obj: unknown) {
         const stream = typeof obj === "function" ? await obj() : obj;
-        stream.on("error", (e: Error) => passThrough.emit("error", e));
+        // A stream function that resolves once the stream is destroyed
+        if (passThrough.destroyed) {
+            return stream.destroy();
+        }
+        held.push(stream);
+        // Destroyed with the error, as a stream does: pipeline would emit it a second time otherwise
+        stream.on("error", (e: Error) => passThrough.destroy(e));
         stream.once("end", () => {
             if (--cpt === 0) {
                 passThrough.end();
@@ -30,10 +42,6 @@ export function mergeStreams(
         });
 
         stream.pipe(passThrough, {end: false});
-    }
-
-    if (last && last.readable) {
-        decorateWithAsyncIterator(passThrough);
     }
 
     return passThrough;

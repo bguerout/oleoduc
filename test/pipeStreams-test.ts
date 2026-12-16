@@ -1,10 +1,9 @@
-import {deepStrictEqual, fail, notStrictEqual, ok, strictEqual, throws} from "assert";
-import {PassThrough, Stream, Transform, Writable} from "stream";
-import {IncomingMessage, ServerResponse, createServer, get} from "http";
-import {AddressInfo, Socket} from "net";
-import {createSlowStream, createStream, delay, streamArray} from "./testUtils.ts";
+import {deepStrictEqual, fail, notStrictEqual, ok, rejects, strictEqual, throws} from "assert";
+import {PassThrough, Readable, Stream, Transform, Writable} from "stream";
+import {createServer, get} from "http";
+import {AddressInfo} from "net";
+import {captureUncaught, createSlowStream, createStream, delay, streamArray} from "./testUtils.ts";
 import {isReadableStream} from "../src/utils/isReadableStream.ts";
-import {finishesOnceEnded} from "../src/utils/wrapStreams.ts";
 import {oleoduc, pipeStreams, flattenArray, transformData, writeData, accumulateData} from "../src/index.ts";
 
 describe("pipeStreams", () => {
@@ -248,17 +247,6 @@ describe("pipeStreams", () => {
         deepStrictEqual(written, ["A", "B", "C"]);
     });
 
-    it("should finish when its last stream, only writable, is destroyed before the end", async () => {
-        const last = writeData(() => {});
-        const chain = pipeStreams(new PassThrough({objectMode: true}), last);
-        const finish = new Promise((resolve) => chain.on("finish", resolve));
-
-        (last as Writable).destroy();
-        chain.end("a");
-
-        await finish;
-    });
-
     it("should emit finish then close when its last stream is only writable", async () => {
         const chain = pipeStreams(
             new PassThrough({objectMode: true}),
@@ -274,29 +262,31 @@ describe("pipeStreams", () => {
         deepStrictEqual(events, ["finish", "close"]);
     });
 
-    it("should close when its last stream, only writable, is destroyed", async () => {
+    it("should emit the error then close once when its last stream, only writable, is destroyed", async () => {
         const last = writeData(() => {});
         const chain = pipeStreams(new PassThrough({objectMode: true}), last);
-        let closes = 0;
-        chain.on("close", () => closes++);
+        const events: (string | undefined)[] = [];
+        chain.on("error", (e: NodeJS.ErrnoException) => events.push(e.code));
+        chain.on("close", () => events.push("close"));
 
         (last as Writable).destroy();
         await delay(() => {}, 20);
 
-        strictEqual(closes, 1);
+        deepStrictEqual(events, ["ERR_STREAM_PREMATURE_CLOSE", "close"]);
     });
 
-    it("should close once when its last stream, only writable, is destroyed before the end", async () => {
+    it("should fail once when its last stream, only writable, is destroyed while it is ended", async () => {
         const last = writeData(() => {});
         const chain = pipeStreams(new PassThrough({objectMode: true}), last);
-        let closes = 0;
-        chain.on("close", () => closes++);
+        const events: (string | undefined)[] = [];
+        chain.on("error", (e: NodeJS.ErrnoException) => events.push(e.code));
+        chain.on("close", () => events.push("close"));
 
         (last as Writable).destroy();
         chain.end("a");
         await delay(() => {}, 20);
 
-        strictEqual(closes, 1);
+        deepStrictEqual(events, ["ERR_STREAM_PREMATURE_CLOSE", "close"]);
     });
 
     function failOnB() {
@@ -356,21 +346,30 @@ describe("pipeStreams", () => {
         deepStrictEqual(events, ["error", "close"]);
     });
 
-    it("should return the first stream when the last one is a writable of the old API", () => {
-        const first = new PassThrough({objectMode: true});
-        const legacy = new Stream() as unknown as NodeJS.WritableStream & {writable: boolean};
-        legacy.writable = true;
-        legacy.write = () => true;
-        legacy.end = () => legacy;
+    ["stdout", "stderr"].forEach((name) => {
+        it(`should finish once process.${name} has been written to, and leave it usable`, async () => {
+            const stdio = process[name as "stdout" | "stderr"];
+            const written: unknown[] = [];
+            const original = stdio.write;
+            stdio.write = ((chunk: unknown, callback: () => void) => {
+                written.push(chunk);
+                callback();
+                return true;
+            }) as typeof stdio.write;
+            let ended: boolean;
 
-        strictEqual(pipeStreams(first, legacy), first);
-    });
+            try {
+                const chain = pipeStreams(new PassThrough({objectMode: true}), stdio);
+                const finish = new Promise((resolve) => chain.on("finish", resolve));
+                chain.end("a");
+                await finish;
+                ended = stdio.writableEnded;
+            } finally {
+                stdio.write = original;
+            }
 
-    it("should not wait for process.stdout or process.stderr to finish: pipe never ends them", () => {
-        deepStrictEqual(
-            [finishesOnceEnded(process.stdout), finishesOnceEnded(process.stderr), finishesOnceEnded(new Writable())],
-            [false, false, true],
-        );
+            deepStrictEqual([written, ended], [["a"], false]);
+        });
     });
 
     it("should not finish once its first stream has failed when its last one is only writable", async () => {
@@ -403,12 +402,6 @@ describe("pipeStreams", () => {
         await delay(() => {}, 50);
 
         deepStrictEqual(events, ["error", "close"]);
-    });
-
-    it("should wait for an http response given last to finish", () => {
-        const response = new ServerResponse(new IncomingMessage(new Socket()));
-
-        strictEqual(finishesOnceEnded(response), true);
     });
 
     it("should finish once its last stream, an http response, has finished, then close", async () => {
@@ -534,21 +527,24 @@ describe("pipeStreams", () => {
         await finish;
     });
 
-    it("should finish when the last stream has been destroyed before the end", async () => {
+    it("should fail when the last stream has been destroyed before the end", async () => {
         const last = new PassThrough({objectMode: true});
         const chain = pipeStreams(new PassThrough({objectMode: true}), last);
-        const finish = new Promise((resolve) => chain.on("finish", resolve));
+        const events: (string | undefined)[] = [];
+        chain.on("error", (e: NodeJS.ErrnoException) => events.push(e.code));
+        chain.on("finish", () => events.push("finish"));
 
         chain.resume();
         chain.write("a");
         last.destroy();
         await delay(() => {}, 10);
         chain.end();
+        await delay(() => {}, 10);
 
-        await finish;
+        deepStrictEqual(events, ["ERR_STREAM_PREMATURE_CLOSE"]);
     });
 
-    it("should finish when the last stream is destroyed while the chain ends", async () => {
+    it("should fail when the last stream is destroyed while the chain ends", async () => {
         const last = new Transform({
             objectMode: true,
             transform: (chunk, encoding, callback) => {
@@ -556,14 +552,17 @@ describe("pipeStreams", () => {
             },
         });
         const chain = pipeStreams(new PassThrough({objectMode: true}), last);
-        const finish = new Promise((resolve) => chain.on("finish", resolve));
+        const events: (string | undefined)[] = [];
+        chain.on("error", (e: NodeJS.ErrnoException) => events.push(e.code));
+        chain.on("finish", () => events.push("finish"));
 
         chain.resume();
         chain.end("a");
         await delay(() => {}, 10);
         last.destroy();
+        await delay(() => {}, 20);
 
-        await finish;
+        deepStrictEqual(events, ["ERR_STREAM_PREMATURE_CLOSE"]);
     });
 
     it("should finish when the last stream has finished before the chain ends", async () => {
@@ -611,16 +610,19 @@ describe("pipeStreams", () => {
         strictEqual(closes, 1);
     });
 
-    it("should emit close when the last stream is destroyed before its end", async () => {
+    it("should emit the error then close when the last stream is destroyed before its end", async () => {
         const last = new PassThrough({objectMode: true});
         const chain = pipeStreams(new PassThrough({objectMode: true}), last);
-        const close = new Promise((resolve) => chain.on("close", resolve));
+        const events: (string | undefined)[] = [];
+        chain.on("error", (e: NodeJS.ErrnoException) => events.push(e.code));
+        chain.on("close", () => events.push("close"));
 
         chain.resume();
         chain.write("a");
         last.destroy();
+        await delay(() => {}, 20);
 
-        await close;
+        deepStrictEqual(events, ["ERR_STREAM_PREMATURE_CLOSE", "close"]);
     });
 
     it("should emit close once when the last stream closes, with autoDestroy off", async () => {
@@ -673,10 +675,10 @@ describe("pipeStreams", () => {
         ok(maxBuffered <= chain.readableHighWaterMark, `${maxBuffered} chunks buffered`);
     });
 
-    it("should wrap a stream of the old API into a new stream", () => {
+    it("should return its last stream when the first one is of the old API", () => {
         const last = writeData(() => {});
 
-        notStrictEqual(pipeStreams(new Stream() as unknown as NodeJS.ReadableStream, last), last);
+        strictEqual(pipeStreams(new Stream() as unknown as NodeJS.ReadableStream, last), last);
     });
 
     it("should emit finish and close when the last stream after a stream of the old API does", async () => {
@@ -728,7 +730,7 @@ describe("pipeStreams", () => {
         strictEqual(closes, 0);
     });
 
-    it("should not destroy the stream it returns when another one fails", async () => {
+    it("should destroy the stream it returns when another one fails", async () => {
         const last = new PassThrough({objectMode: true});
         const chain = pipeStreams(
             streamArray([1]),
@@ -741,10 +743,10 @@ describe("pipeStreams", () => {
         await new Promise((resolve) => chain.on("error", resolve));
         await delay(() => {}, 10);
 
-        strictEqual(last.destroyed, false);
+        strictEqual(last.destroyed, true);
     });
 
-    it("should deliver the chunks transformed before a failure", async () => {
+    it("should not end its destination when a stream fails", async () => {
         const chain = pipeStreams(
             new PassThrough({objectMode: true}),
             transformData((data: string) => {
@@ -754,27 +756,20 @@ describe("pipeStreams", () => {
                 return data;
             }),
         );
-        chain.on("error", () => {});
-        const delivered: string[] = [];
-        const destination = new Writable({
-            objectMode: true,
-            highWaterMark: 1,
-            write: (chunk, encoding, callback) => {
-                delivered.push(chunk);
-                setTimeout(callback, 20);
-            },
-        });
-        const finish = new Promise((resolve) => destination.on("finish", resolve));
+        const events: string[] = [];
+        chain.on("error", () => events.push("error"));
+        const destination = new Writable({objectMode: true, write: (chunk, encoding, callback) => callback()});
+        destination.on("finish", () => events.push("finish"));
 
         chain.pipe(destination);
         ["a", "b", "c", "d"].forEach((data) => chain.write(data));
         chain.end("e");
-        await finish;
+        await delay(() => {}, 50);
 
-        deepStrictEqual(delivered, ["a", "b", "c", "d"]);
+        deepStrictEqual([events, destination.writableEnded], [["error"], false]);
     });
 
-    it("should deliver the chunks transformed before a failure in the middle of the chain", async () => {
+    it("should not end its destination when a stream in the middle of the chain fails", async () => {
         const chain = pipeStreams(
             new PassThrough({objectMode: true}),
             transformData((data: string) => {
@@ -783,27 +778,19 @@ describe("pipeStreams", () => {
                 }
                 return data;
             }),
-            new PassThrough({objectMode: true, highWaterMark: 1}),
-            {highWaterMark: 1},
+            new PassThrough({objectMode: true}),
         );
-        chain.on("error", () => {});
-        const delivered: string[] = [];
-        const destination = new Writable({
-            objectMode: true,
-            highWaterMark: 1,
-            write: (chunk, encoding, callback) => {
-                delivered.push(chunk);
-                setTimeout(callback, 20);
-            },
-        });
-        const finish = new Promise((resolve) => destination.on("finish", resolve));
+        const events: string[] = [];
+        chain.on("error", () => events.push("error"));
+        const destination = new Writable({objectMode: true, write: (chunk, encoding, callback) => callback()});
+        destination.on("finish", () => events.push("finish"));
 
         chain.pipe(destination);
         ["a", "b", "c", "d"].forEach((data) => chain.write(data));
         chain.end("e");
-        await finish;
+        await delay(() => {}, 50);
 
-        deepStrictEqual(delivered, ["a", "b", "c", "d"]);
+        deepStrictEqual([events, destination.writableEnded], [["error"], false]);
     });
 
     it("should not throw when a stream of the old API fails then closes", () => {
@@ -840,7 +827,7 @@ describe("pipeStreams", () => {
         strictEqual(closes, 1);
     });
 
-    it("should close after its end when a stream other than the last one fails", async () => {
+    it("should close after its error, and never end, when a stream other than the last one fails", async () => {
         const chain = pipeStreams(
             new PassThrough({objectMode: true}),
             transformData((data: string) => {
@@ -862,7 +849,7 @@ describe("pipeStreams", () => {
         chain.resume();
         await delay(() => {}, 50);
 
-        deepStrictEqual(events, ["error", "end", "close"]);
+        deepStrictEqual(events, ["error", "close"]);
     });
 
     function failOnC() {
@@ -887,11 +874,11 @@ describe("pipeStreams", () => {
         return events;
     }
 
-    it("should end once its output has been read when a stream destroyed on error fails", async () => {
-        deepStrictEqual(await eventsOfChainFailingWith(failOnC()), ["a", "b", "error", "end", "close"]);
+    it("should close, and never end, when a stream destroyed on error fails", async () => {
+        deepStrictEqual(await eventsOfChainFailingWith(failOnC()), ["a", "b", "error", "close"]);
     });
 
-    it("should end once its output has been read when accumulateData fails", async () => {
+    it("should close, and never end, when accumulateData fails", async () => {
         const failing = accumulateData(async (acc: null, data: string, flush: (data: string) => Promise<void>) => {
             if (data === "c") {
                 throw new Error("boom");
@@ -900,7 +887,7 @@ describe("pipeStreams", () => {
             return acc;
         });
 
-        deepStrictEqual(await eventsOfChainFailingWith(failing), ["a", "b", "error", "end", "close"]);
+        deepStrictEqual(await eventsOfChainFailingWith(failing), ["a", "b", "error", "close"]);
     });
 
     describe("when nobody listens for error on a chain whose last stream is only writable (as in 0.9.x)", () => {
@@ -923,7 +910,7 @@ describe("pipeStreams", () => {
         });
 
         it("should not give the error of the first stream twice to its listeners", async () => {
-            const first = new PassThrough({objectMode: true});
+            const first = failOnB();
             const errors: string[] = [];
             first.on("error", (e: Error) => errors.push(`first ${e.message}`));
 
@@ -931,7 +918,7 @@ describe("pipeStreams", () => {
                 first,
                 writeData(() => {}),
             );
-            first.emit("error", new Error("boom"));
+            first.write("b");
             await delay(() => {}, 20);
 
             deepStrictEqual(errors, ["first boom"]);
@@ -956,7 +943,7 @@ describe("pipeStreams", () => {
             deepStrictEqual(errors, ["first one"]);
         });
 
-        it("should emit the error on the chain when it is listened to, and not to the first stream", async () => {
+        it("should emit the error on the chain when it is listened to, and give it to the first stream", async () => {
             const first = new PassThrough({objectMode: true});
             const errors: string[] = [];
             first.on("error", (e: Error) => errors.push(`first ${e.message}`));
@@ -966,7 +953,7 @@ describe("pipeStreams", () => {
             first.write("a");
             await delay(() => {}, 20);
 
-            deepStrictEqual(errors, ["chain write failed"]);
+            deepStrictEqual(errors.sort(), ["chain write failed", "first write failed"]);
         });
 
         it("should emit the error on the chain when nobody listens to the first stream either", async () => {
@@ -991,21 +978,6 @@ describe("pipeStreams", () => {
             deepStrictEqual(emitted, ["write failed"]);
         });
     });
-
-    async function captureUncaught(run: () => Promise<void>) {
-        // mocha fails the running test on an uncaught error: record it instead
-        const listeners = process.listeners("uncaughtException");
-        process.removeAllListeners("uncaughtException");
-        const caught: string[] = [];
-        process.on("uncaughtException", (e: Error) => caught.push(e.message));
-        try {
-            await run();
-        } finally {
-            process.removeAllListeners("uncaughtException");
-            listeners.forEach((listener) => process.on("uncaughtException", listener));
-        }
-        return caught;
-    }
 
     function failingWritable() {
         return new Writable({
@@ -1044,5 +1016,595 @@ describe("pipeStreams", () => {
         });
 
         deepStrictEqual([errors, caught], [["first write failed"], []]);
+    });
+
+    describe("when its first stream is only readable", () => {
+        function failingSource() {
+            const source = createStream();
+            source.push("a");
+            return source;
+        }
+
+        it("should destroy every stream, the source included, when a stream fails", async () => {
+            const source = failingSource();
+            const middle = new PassThrough({objectMode: true});
+            const last = new PassThrough({objectMode: true});
+            const chain = pipeStreams(
+                source,
+                middle,
+                transformData(() => {
+                    throw new Error("boom");
+                }),
+                last,
+            );
+            chain.on("error", () => {});
+
+            await delay(() => {}, 20);
+
+            deepStrictEqual([source.destroyed, middle.destroyed, last.destroyed], [true, true, true]);
+        });
+
+        it("should emit the error on its last stream when that one drops the error it is destroyed with", async () => {
+            const source = createStream();
+            const chain = pipeStreams(
+                source,
+                transformData((data: string) => data),
+            );
+            const error = new Promise<Error>((resolve) => chain.on("error", resolve));
+
+            source.destroy(new Error("boom"));
+
+            strictEqual((await error).message, "boom");
+        });
+
+        it("should give an error to a listener registered with once, and not throw", async () => {
+            const errors: string[] = [];
+            const caught = await captureUncaught(async () => {
+                const source = createStream();
+                const chain = pipeStreams(source, new PassThrough({objectMode: true}));
+                chain.once("error", (e: Error) => errors.push(e.message));
+                source.destroy(new Error("boom"));
+                await delay(() => {}, 20);
+            });
+
+            deepStrictEqual([errors, caught], [["boom"], []]);
+        });
+
+        it("should give an error to a listener registered before the chain was built, and not throw", async () => {
+            const errors: string[] = [];
+            const caught = await captureUncaught(async () => {
+                const source = createStream();
+                const last = new PassThrough({objectMode: true});
+                last.on("error", (e: Error) => errors.push(e.message));
+                pipeStreams(source, last);
+                source.destroy(new Error("boom"));
+                await delay(() => {}, 20);
+            });
+
+            deepStrictEqual([errors, caught], [["boom"], []]);
+        });
+
+        it("should throw the error of a chain nobody listens to", async () => {
+            const caught = await captureUncaught(async () => {
+                const source = createStream();
+                pipeStreams(source, new PassThrough({objectMode: true}));
+                source.destroy(new Error("boom"));
+                await delay(() => {}, 20);
+            });
+
+            deepStrictEqual(caught, ["boom"]);
+        });
+
+        it("should throw the error of a chain whose last stream drops it, when nobody listens to it", async () => {
+            const caught = await captureUncaught(async () => {
+                const source = createStream();
+                pipeStreams(
+                    source,
+                    transformData((data: string) => data),
+                );
+                source.destroy(new Error("boom"));
+                await delay(() => {}, 20);
+            });
+
+            deepStrictEqual(caught, ["boom"]);
+        });
+
+        it("should emit the error when the source is destroyed without error, with transformData given last", async () => {
+            const source = createStream();
+            const chain = pipeStreams(
+                source,
+                transformData((data: string) => data),
+            );
+            const codes: (string | undefined)[] = [];
+            chain.on("error", (e: NodeJS.ErrnoException) => codes.push(e.code));
+
+            source.destroy();
+            await delay(() => {}, 20);
+
+            deepStrictEqual(codes, ["ERR_STREAM_PREMATURE_CLOSE"]);
+        });
+
+        it("should not emit an error when its last stream, transformData, is destroyed by its consumer", async () => {
+            const source = createStream();
+            const chain = pipeStreams(
+                source,
+                transformData((data: string) => data),
+            );
+            const errors: Error[] = [];
+            chain.on("error", (e: Error) => errors.push(e));
+
+            chain.destroy();
+            await delay(() => {}, 20);
+
+            deepStrictEqual([source.destroyed, errors], [true, []]);
+        });
+
+        it("should leave no listener on process.stdout once the chain is done", async () => {
+            const before = process.stdout.listenerCount("error");
+
+            for (let i = 0; i < 12; i++) {
+                pipeStreams(streamArray([]), process.stdout);
+            }
+            await delay(() => {}, 50);
+
+            strictEqual(process.stdout.listenerCount("error"), before);
+        });
+
+        it("should destroy the source without error when its last stream is destroyed by its consumer", async () => {
+            const source = createStream();
+            const last = new PassThrough({objectMode: true});
+            const errors: Error[] = [];
+            const chain = pipeStreams(source, last);
+            chain.on("error", (e) => errors.push(e));
+            let caught: string[] = [];
+
+            caught = await captureUncaught(async () => {
+                chain.destroy();
+                await delay(() => {}, 20);
+            });
+
+            deepStrictEqual([source.destroyed, errors, caught], [true, [], []]);
+        });
+
+        it("should destroy the source when the loop over the chain is left", async () => {
+            const source = streamArray([1, 2, 3]);
+            const caught = await captureUncaught(async () => {
+                for await (const chunk of pipeStreams(source, new PassThrough({objectMode: true}))) {
+                    ok(chunk);
+                    break;
+                }
+                await delay(() => {}, 20);
+            });
+
+            deepStrictEqual([source.destroyed, caught], [true, []]);
+        });
+
+        it("should emit the error when the source is destroyed without error before its end", async () => {
+            const source = createStream();
+            const chain = pipeStreams(source, new PassThrough({objectMode: true}));
+            const error = new Promise<NodeJS.ErrnoException>((resolve) => chain.on("error", resolve));
+
+            source.destroy();
+
+            strictEqual((await error).code, "ERR_STREAM_PREMATURE_CLOSE");
+        });
+
+        it("should return its last stream when it is of the old API, and write to it", async () => {
+            const written: unknown[] = [];
+            const legacy = Object.assign(new Stream(), {
+                write: (chunk: unknown) => !!written.push(chunk),
+                end: () => setImmediate(() => legacy.emit("close")),
+            });
+
+            const chain = pipeStreams(streamArray(["a", "b"]), legacy as unknown as NodeJS.WritableStream);
+            await delay(() => {}, 20);
+
+            deepStrictEqual([chain === (legacy as unknown), written], [true, ["a", "b"]]);
+        });
+
+        describe("with an http response given last", () => {
+            async function serve(handler: Parameters<typeof createServer>[1]) {
+                const server = createServer(handler);
+                await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+                const {port} = server.address() as AddressInfo;
+                const request = () =>
+                    new Promise<{status?: number; body: string; aborted: boolean}>((resolve) => {
+                        get(`http://127.0.0.1:${port}`, (res) => {
+                            let body = "";
+                            res.on("data", (c) => (body += c));
+                            res.on("end", () => resolve({status: res.statusCode, body, aborted: false}));
+                            res.on("aborted", () => resolve({status: res.statusCode, body, aborted: true}));
+                        }).on("error", () => resolve({body: "", aborted: true}));
+                    });
+                return {request, close: () => server.close()};
+            }
+
+            it("should write the chunks and end the response", async () => {
+                const {request, close} = await serve((_req, res) => {
+                    pipeStreams(streamArray(["a", "b"]), res);
+                });
+
+                const result = await request();
+                close();
+
+                deepStrictEqual([result.status, result.body], [200, "ab"]);
+            });
+
+            it("should emit the error on the response and let the caller answer when nothing is sent yet", async () => {
+                const {request, close} = await serve((_req, res) => {
+                    pipeStreams(
+                        streamArray(["a"]),
+                        transformData(() => {
+                            throw new Error("boom");
+                        }),
+                        res,
+                    ).on("error", () => {
+                        res.statusCode = 500;
+                        res.end("failed");
+                    });
+                });
+
+                const result = await request();
+                close();
+
+                deepStrictEqual([result.status, result.body], [500, "failed"]);
+            });
+
+            it("should abort the response when the chain fails once a chunk is sent", async () => {
+                const {request, close} = await serve((_req, res) => {
+                    const source = createStream();
+                    source.push("a");
+                    setTimeout(() => source.destroy(new Error("boom")), 20);
+                    pipeStreams(source, res).on("error", () => {});
+                });
+
+                const result = await request();
+                close();
+
+                strictEqual(result.aborted, true);
+            });
+
+            it("should destroy the source when the client leaves", async () => {
+                let source!: Readable;
+                const served = new Promise<void>((resolve) => {
+                    const server = createServer((_req, res) => {
+                        source = createStream();
+                        source.push("a");
+                        source.on("close", () => {
+                            server.close();
+                            resolve();
+                        });
+                        pipeStreams(source, res).on("error", () => {});
+                    });
+                    server.listen(0, "127.0.0.1", () => {
+                        const {port} = server.address() as AddressInfo;
+                        get(`http://127.0.0.1:${port}`, (res) => res.once("data", () => res.destroy())).on(
+                            "error",
+                            () => {},
+                        );
+                    });
+                });
+
+                await served;
+
+                strictEqual(source.destroyed, true);
+            });
+        });
+    });
+
+    describe("when its first stream is writable", () => {
+        function slowWriter() {
+            return new Writable({objectMode: true, write: (chunk, encoding, callback) => setTimeout(callback, 5)});
+        }
+
+        it("should destroy every stream, emit the error then close, when a stream fails and its last one is readable", async () => {
+            const first = new PassThrough({objectMode: true});
+            const middle = failOnB();
+            const last = new PassThrough({objectMode: true});
+            const chain = pipeStreams(first, middle, last);
+            const events: string[] = [];
+            chain.on("error", (e: Error) => events.push(`error ${e.message}`));
+            chain.on("close", () => events.push("close"));
+
+            ["a", "b"].forEach((data) => chain.write(data));
+            await delay(() => {}, 30);
+
+            deepStrictEqual(
+                [first.destroyed, middle.destroyed, last.destroyed, chain.destroyed, events],
+                [true, true, true, true, ["error boom", "close"]],
+            );
+        });
+
+        it("should destroy every stream, emit the error then close, when a stream fails and its last one is only writable", async () => {
+            const first = new PassThrough({objectMode: true});
+            const middle = failOnB();
+            const last = slowWriter();
+            const chain = pipeStreams(first, middle, last);
+            const events: string[] = [];
+            chain.on("error", (e: Error) => events.push(`error ${e.message}`));
+            chain.on("close", () => events.push("close"));
+
+            ["a", "b"].forEach((data) => chain.write(data));
+            await delay(() => {}, 30);
+
+            deepStrictEqual(
+                [first.destroyed, middle.destroyed, last.destroyed, (chain as Writable).destroyed, events],
+                [true, true, true, true, ["error boom", "close"]],
+            );
+        });
+
+        it("should refuse a write once a stream has failed", async () => {
+            const chain = pipeStreams(failOnB(), new PassThrough({objectMode: true}));
+            chain.on("error", () => {});
+            chain.write("b");
+            await delay(() => {}, 30);
+
+            const error = await new Promise<NodeJS.ErrnoException | null | undefined>((resolve) =>
+                chain.write("c", resolve),
+            );
+
+            strictEqual(error?.code, "ERR_STREAM_DESTROYED");
+        });
+
+        it("should destroy every stream, without error, when its last stream is readable and it is destroyed", async () => {
+            const first = new PassThrough({objectMode: true});
+            const middle = new PassThrough({objectMode: true});
+            const last = new PassThrough({objectMode: true});
+            const chain = pipeStreams(first, middle, last);
+            const errors: Error[] = [];
+            chain.on("error", (e: Error) => errors.push(e));
+
+            chain.destroy();
+            await delay(() => {}, 20);
+
+            deepStrictEqual([first.destroyed, middle.destroyed, last.destroyed, errors], [true, true, true, []]);
+        });
+
+        it("should destroy every stream, without error, when its last stream is only writable and it is destroyed", async () => {
+            const first = new PassThrough({objectMode: true});
+            const middle = new PassThrough({objectMode: true});
+            const last = slowWriter();
+            const chain = pipeStreams(first, middle, last);
+            const errors: Error[] = [];
+            chain.on("error", (e: Error) => errors.push(e));
+
+            (chain as Writable).destroy();
+            await delay(() => {}, 20);
+
+            deepStrictEqual([first.destroyed, middle.destroyed, last.destroyed, errors], [true, true, true, []]);
+        });
+
+        it("should fail when its last stream, readable, is destroyed before its end", async () => {
+            const last = new PassThrough({objectMode: true});
+            const chain = pipeStreams(new PassThrough({objectMode: true}), last);
+            const codes: (string | undefined)[] = [];
+            chain.on("error", (e: NodeJS.ErrnoException) => codes.push(e.code));
+
+            last.destroy();
+            await delay(() => {}, 20);
+
+            deepStrictEqual(codes, ["ERR_STREAM_PREMATURE_CLOSE"]);
+        });
+
+        it("should fail when its last stream, only writable, is destroyed before its end", async () => {
+            const last = slowWriter();
+            const chain = pipeStreams(new PassThrough({objectMode: true}), last);
+            const codes: (string | undefined)[] = [];
+            chain.on("error", (e: NodeJS.ErrnoException) => codes.push(e.code));
+
+            last.destroy();
+            await delay(() => {}, 20);
+
+            deepStrictEqual(codes, ["ERR_STREAM_PREMATURE_CLOSE"]);
+        });
+
+        it("should fail when its first stream is destroyed before its end", async () => {
+            const first = new PassThrough({objectMode: true});
+            const chain = pipeStreams(first, new PassThrough({objectMode: true}));
+            const codes: (string | undefined)[] = [];
+            chain.on("error", (e: NodeJS.ErrnoException) => codes.push(e.code));
+
+            first.destroy();
+            await delay(() => {}, 20);
+
+            deepStrictEqual(codes, ["ERR_STREAM_PREMATURE_CLOSE"]);
+        });
+
+        it("should give the error to the listeners of the first stream and of the chain", async () => {
+            const first = new PassThrough({objectMode: true});
+            const errors: string[] = [];
+            first.on("error", (e: Error) => errors.push(`first ${e.message}`));
+
+            const chain = pipeStreams(first, failOnB(), new PassThrough({objectMode: true}));
+            chain.on("error", (e: Error) => errors.push(`chain ${e.message}`));
+            ["a", "b"].forEach((data) => chain.write(data));
+            await delay(() => {}, 30);
+
+            deepStrictEqual(errors.sort(), ["chain boom", "first boom"]);
+        });
+
+        it("should give the error to the listeners of a first stream that drops the error it is destroyed with", async () => {
+            const first = transformData((data: string) => data);
+            const errors: string[] = [];
+            first.on("error", (e: Error) => errors.push(`first ${e.message}`));
+
+            pipeStreams(first, failingWritable()); // the returned chain is not kept
+            first.write("a");
+            await delay(() => {}, 30);
+
+            deepStrictEqual(errors, ["first write failed"]);
+        });
+
+        it("should destroy the streams of a chain nested in another one that is destroyed", async () => {
+            const first = new PassThrough({objectMode: true});
+            const last = new PassThrough({objectMode: true});
+
+            await rejects(
+                oleoduc(
+                    streamArray(["a", "b"]),
+                    pipeStreams(first, last),
+                    writeData(() => {
+                        throw new Error("boom");
+                    }),
+                ),
+                /boom/,
+            );
+            await delay(() => {}, 10);
+
+            deepStrictEqual([first.destroyed, last.destroyed], [true, true]);
+        });
+
+        it("should destroy the streams of a chain, only writable, nested in another one that is aborted", async () => {
+            const first = new PassThrough({objectMode: true});
+            const last = slowWriter();
+            const controller = new AbortController();
+            const done = oleoduc(createStream(), pipeStreams(first, last), {signal: controller.signal});
+
+            await delay(() => controller.abort(), 10);
+            await rejects(done, {name: "AbortError"});
+            await delay(() => {}, 10);
+
+            deepStrictEqual([first.destroyed, last.destroyed], [true, true]);
+        });
+
+        it("should end its last stream, a stream of the old API, and finish with it", async () => {
+            const written: string[] = [];
+            const legacy = new Stream() as unknown as NodeJS.WritableStream & {writable: boolean};
+            legacy.writable = true;
+            legacy.write = ((chunk: string) => written.push(chunk) > 0) as typeof legacy.write;
+            legacy.end = (() => {
+                legacy.emit("finish");
+                return legacy;
+            }) as typeof legacy.end;
+            const chain = pipeStreams(new PassThrough({objectMode: true}), legacy);
+            const finish = new Promise((resolve) => chain.on("finish", resolve));
+
+            chain.write("a");
+            chain.end("b");
+            await finish;
+
+            deepStrictEqual([written, isReadableStream(chain)], [["a", "b"], false]);
+        });
+
+        function legacyEcho() {
+            type Echo = Stream & {
+                readable: boolean;
+                writable: boolean;
+                write: (chunk: unknown) => boolean;
+                end: () => void;
+            };
+            const echo = new Stream() as Echo;
+            echo.readable = true;
+            echo.writable = true;
+            echo.write = (chunk) => echo.emit("data", chunk) || true;
+            echo.end = () => {
+                echo.emit("end");
+                echo.emit("finish");
+                echo.emit("close");
+            };
+            return echo as unknown as NodeJS.ReadWriteStream;
+        }
+
+        it("should give the chunks of its last stream, a duplex of the old API without pause nor resume", async () => {
+            const chain = pipeStreams(new PassThrough({objectMode: true}), legacyEcho(), {
+                objectMode: true,
+                highWaterMark: 1,
+            });
+            const received: string[] = [];
+            chain.on("data", (chunk: string) => received.push(chunk));
+            const end = new Promise((resolve) => chain.on("end", resolve));
+
+            ["a", "b", "c"].forEach((data) => chain.write(data));
+            chain.end();
+            await end;
+
+            deepStrictEqual([received, isReadableStream(chain)], [["a", "b", "c"], true]);
+        });
+
+        it("should not destroy its first stream once the chain is finished, when its last one is only writable", async () => {
+            const first = new PassThrough({objectMode: true, autoDestroy: false});
+            const chain = pipeStreams(
+                first,
+                writeData(() => {}),
+            );
+            const finish = new Promise((resolve) => chain.on("finish", resolve));
+
+            chain.end("a");
+            await finish;
+            await delay(() => {}, 20);
+
+            strictEqual(first.destroyed, false);
+        });
+
+        it("should not destroy its first stream once the chain is finished, when its last one is readable", async () => {
+            const first = new PassThrough({objectMode: true, autoDestroy: false});
+            const chain = pipeStreams(first, new PassThrough({objectMode: true}));
+            const close = new Promise((resolve) => chain.on("close", resolve));
+
+            chain.resume();
+            chain.end("a");
+            await close;
+
+            strictEqual(first.destroyed, false);
+        });
+
+        it("should not give its first stream an error when its consumer destroys it", async () => {
+            const first = new PassThrough({objectMode: true});
+            const errors: Error[] = [];
+            first.on("error", (e: Error) => errors.push(e));
+
+            (pipeStreams(first, new PassThrough({objectMode: true})) as unknown as Writable).destroy();
+            await delay(() => {}, 20);
+
+            deepStrictEqual(errors, []);
+        });
+
+        it("should close once its last stream, only writable, has closed, with autoDestroy off", async () => {
+            const last = new Writable({objectMode: true, write: (chunk, encoding, callback) => callback()});
+            const chain = pipeStreams(new PassThrough({objectMode: true}), last, {
+                objectMode: true,
+                autoDestroy: false,
+            });
+            let closes = 0;
+            chain.on("close", () => closes++);
+
+            chain.end("a");
+            await new Promise((resolve) => chain.on("finish", resolve));
+            last.destroy();
+            await delay(() => {}, 20);
+
+            strictEqual(closes, 1);
+        });
+
+        it("should emit the error then close once, with autoDestroy off and a last stream only writable that fails", async () => {
+            const chain = pipeStreams(
+                new PassThrough({objectMode: true}),
+                new Writable({objectMode: true, write: (chunk, encoding, callback) => callback(new Error("boom"))}),
+                {objectMode: true, autoDestroy: false},
+            );
+            const events: string[] = [];
+            chain.on("error", () => events.push("error"));
+            chain.on("close", () => events.push("close"));
+
+            chain.write("b");
+            await delay(() => {}, 30);
+
+            deepStrictEqual(events, ["error", "close"]);
+        });
+
+        it("should emit the error then close once, with autoDestroy off and a last stream readable that fails", async () => {
+            const chain = pipeStreams(new PassThrough({objectMode: true}), failOnB(), {
+                objectMode: true,
+                autoDestroy: false,
+            });
+            const events: string[] = [];
+            chain.on("error", () => events.push("error"));
+            chain.on("close", () => events.push("close"));
+
+            chain.write("b");
+            await delay(() => {}, 30);
+
+            deepStrictEqual(events, ["error", "close"]);
+        });
     });
 });
