@@ -6,7 +6,7 @@ oleoduc (french synonym of pipeline) provides tools to easily stream data.
 npm install oleoduc
 ```
 
-It can be used with both CommonJS and ESM
+It requires Node.js 20 or later, and can be used with both CommonJS and ESM
 
 ```js
 const { ... } = require("oleoduc");
