@@ -8,9 +8,9 @@ npm install oleoduc
 
 It can be used with both CommonJS and ESM
 
-```sh
+```js
 const { ... } = require("oleoduc");
-# or
+// or
 import { ... } from "oleoduc";
 ```
 
@@ -35,7 +35,7 @@ Read a file, parse each line and store it into a database
 const { oleoduc, readLineByLine, transformData, writeData } = require("oleoduc");
 const { createReadStream } = require("fs");
 
-// Read a each line from a file, parse them as json and store document into MongoDB.
+// Read each line from a file, parse it as json and store each document into MongoDB.
 // No need to load all content into the memory
 await oleoduc(
   createReadStream("/path/to/file"),
@@ -65,7 +65,7 @@ app.get("/documents", async (req, res) => {
 Create a stream to parse CSV and iterate over it
 
 ```js
-const { pipeStreams, transformData } = require("oleoduc");
+const { pipeStreams } = require("oleoduc");
 const { createReadStream } = require("fs");
 const { parse } = require("csv-parse");
 
@@ -95,8 +95,9 @@ Upgrading from 0.9.x? See [MIGRATION.md](MIGRATION.md).
 * [transformData](#transformdatacallback-options)
 * [transformIntoCSV](#transformintocsvoptions)
 * [transformIntoJSON](#transformintojsonoptions)
-* [transformStream](#transformstreamoptions)
+* [transformStream](#transformstreamcallback-options)
 * [writeData](#writedatacallback-options)
+* [writeToStdout](#writetostdout)
 
 ## accumulateData(callback, [options])
 
@@ -108,11 +109,11 @@ Allows data to be accumulated before piping them to the next step. It can be use
   promise). Call `flush` to push the data accumulated yet. `flush` returns a promise resolved when the next step is ready
   for more data: await it to honor backpressure when flushing many times for a single chunk;
 - `options`:
-    - `accumulator`: Initial value of the accumulator (default: undefined)
+    - `accumulator`: Initial value of the accumulator (default: `null`)
     - `finalize`: A function with signature `function(acc)` called at the end of the stream, that returns what remains to
       be pushed, or `undefined` to push nothing (can be a promise). Without `finalize`, the accumulator is pushed at the end
       of the stream only if the last chunk did not call `flush` (on an empty source, the initial accumulator is pushed,
-      like `Array.prototype.reduce`)
+      like `Array.prototype.reduce`). A `null` accumulator is never pushed: `null` ends a stream
     - `*`: The rest of the options is passed
       to [stream.Transform](https://nodejs.org/api/stream.html#stream_class_stream_transform)
 
@@ -129,7 +130,7 @@ const source = Readable.from(["j", "o", "h", "n"]);
 await oleoduc(
   source,
   accumulateData((acc, value) => {
-    return { ...acc, value };
+    return acc + value;
   }, { accumulator: "" }),
   writeData((acc) => console.log(acc))
 );
@@ -162,14 +163,12 @@ await oleoduc(
     }
 
   }, { accumulator: [] }),
-  writeData((array) => console.log(array))
+  writeData((fullname) => console.log(fullname))
 );
 
 // --> Output:
-[
-  "John Doe",
-  "Robert Hue"
-]
+"John Doe"
+"Robert Hue"
 ```
 
 Group consecutive values by key (`finalize` pushes the last group)
@@ -216,52 +215,48 @@ Read files as if it were a single one
 
 ```js
 const { oleoduc, concatStreams, writeData } = require("oleoduc");
-const { createReadStream } = require("stream");
+const { createReadStream } = require("fs");
 
-const output = [];
 await oleoduc(
   concatStreams(
     createReadStream("/path/to/file1.txt"),
     createReadStream("/path/to/file2.txt")
   ),
-  writeData((line) => console.log(line))
-)
-;
-
+  writeData((chunk) => console.log(chunk.toString()))
+);
 ```
 
 Read files until no more available
 
 ```js
 const { oleoduc, concatStreams, writeData } = require("oleoduc");
-const { createReadStream } = require("stream");
+const { createReadStream } = require("fs");
 
 async function next() {
   const fileName = await getFilenameFromAnAsyncFunction()
   return fileName ? createReadStream(fileName) : null;
 }
 
-const output = [];
 await oleoduc(
   concatStreams(next),
-  writeData((line) => console.log(line))
-)
-;
+  writeData((chunk) => console.log(chunk.toString()))
+);
 ```
 
 ## filterData(callback, [options])
 
-Allows data to be filtered (return false to ignore the current chunk).
+Allows data to be filtered (return a falsy value to ignore the current chunk).
 
 Note that by default a chunk is processed when the previous one has been pushed to the next step (sequentially).
 
 This behaviour can be changed to filter multiple chunks in parallel (based
-on [parallel-transform](https://www.npmjs.com/package/parallel-transform)). This is useful when filtering chunk is slow
-.
+on [parallel-transform](https://www.npmjs.com/package/parallel-transform)). This is useful when filtering chunk is
+slow.
 
 #### Parameters
 
-- `callback`: a function with signature `function(data)` that must return false to ignore a chunk.
+- `callback`: a function with signature `function(data)` that must return a falsy value (`false`, `null`, `undefined`…)
+  to ignore a chunk.
   Note that the returned value can be a promise.
 - `options`:
     - `parallel`: Number of chunks processed at the same time (default: 1)
@@ -270,7 +265,7 @@ on [parallel-transform](https://www.npmjs.com/package/parallel-transform)). This
 
 #### Examples
 
-Transforming a number into an object
+Keeping only some numbers
 
 ```js
 const { oleoduc, filterData, writeData } = require("oleoduc");
@@ -287,6 +282,7 @@ await oleoduc(
 // --> Output:
 1
 ```
+
 ## flattenArray([options])
 
 Allows chunks of an array to be streamed as if each was part of the source
@@ -320,12 +316,15 @@ await oleoduc(
 
 ## groupData([options])
 
-A pre-built accumulator to group data into an array (without the need to flush)
+A pre-built accumulator to group data into arrays (without the need to flush). The last group holds the remaining
+elements, fewer than `size` when the count is not a multiple of it
 
 #### Parameters
 
 - `options`:
-    - `size`: The number of elements in each group
+    - `size`: The number of elements in each group (default: 1)
+    - `*`: The rest of the options is passed
+      to [stream.Transform](https://nodejs.org/api/stream.html#stream_class_stream_transform)
 
 #### Examples
 
@@ -338,14 +337,12 @@ const source = Readable.from(["John", "Doe", "Robert", "Hue"]);
 await oleoduc(
   source,
   groupData({ size: 2 }),
-  writeData((array) => console.log(array))
+  writeData((group) => console.log(group))
 );
 
 // --> Output:
-[
-  "John Doe",
-  "Robert Hue"
-]
+["John", "Doe"]
+["Robert", "Hue"]
 ```
 
 ## mergeStreams(...streams, [options])
@@ -363,24 +360,23 @@ Read files as if it were a single one
 
 ```js
 const { oleoduc, mergeStreams, writeData } = require("oleoduc");
-const { createReadStream } = require("stream");
+const { createReadStream } = require("fs");
 
-const output = [];
 await oleoduc(
   mergeStreams(
     createReadStream("/path/to/file1.txt"),
     createReadStream("/path/to/file2.txt")
   ),
-  writeData((line) => console.log(line))
-)
-;
+  writeData((chunk) => console.log(chunk.toString()))
+);
 ```
 
 ## oleoduc(...streams, [options])
 
-Pipe streams together and returns a promisified stream.
+Pipe streams together and returns a promise, resolved once the last stream has finished and rejected on the first
+error of any stream.
 
-It is same as nodejs
+It is the same as nodejs
 core [pipeline](https://nodejs.org/api/stream.html#stream_stream_pipeline_source_transforms_destination_callback) 
 but with better error handling.
 
@@ -388,7 +384,6 @@ but with better error handling.
 
 - `streams`: A list of streams to pipe together
 - `options`:
-    - `promisify`: Make returned stream also a promise (default: `true`)
     - `*`: The rest of the options is passed
       to [stream.Transform](https://nodejs.org/api/stream.html#stream_class_stream_transform)
 
@@ -408,11 +403,14 @@ await oleoduc(
 Handle errors
 
 ```js
+const { oleoduc, writeData } = require("oleoduc");
 
 try {
   await oleoduc(
     source,
-    writeData((obj) => throw new Error())
+    writeData((obj) => {
+      throw new Error();
+    })
   );
 } catch (e) {
   //Handle error
@@ -441,10 +439,12 @@ get the errors of the other streams instead.
       to [stream.Transform](https://nodejs.org/api/stream.html#stream_class_stream_transform), or
       to [stream.Writable](https://nodejs.org/api/stream.html#class-streamwritable) when the last stream is only writable
 
+#### Examples
+
 Pipe streams
 
 ```js
-const { pipeStreams, transformData, writeData } = require("oleoduc");
+const { oleoduc, pipeStreams, transformData, writeData } = require("oleoduc");
 
 async function getCursor() {
   const cursor = await getDataFromDB();
@@ -452,7 +452,7 @@ async function getCursor() {
     cursor,
     transformData((data) => data.value * 10),
   )
-};
+}
 
 const cursor = await getCursor();
 await oleoduc(
@@ -480,11 +480,13 @@ for await (const data of stream) {
 Handle errors in single event listener
 
 ```js
-const { oleoduc, writeData } = require("oleoduc");
+const { pipeStreams, writeData } = require("oleoduc");
 
 const stream = pipeStreams(
   source,
-  writeData((obj) => throw new Error())
+  writeData((obj) => {
+    throw new Error();
+  })
 );
 
 stream.on("error", (e) => {
@@ -492,17 +494,17 @@ stream.on("error", (e) => {
 });
 ```
 
-## readLineByLine
+## readLineByLine()
 
 Allows data to be read line by line
 
 #### Examples
 
-Read a [ndsjon](http://ndjson.org/) file line by line
+Read a [ndjson](http://ndjson.org/) file line by line
 
 ```js
 const { oleoduc, readLineByLine, transformData, writeData } = require("oleoduc");
-const { createReadStream } = require("stream");
+const { createReadStream } = require("fs");
 
 await oleoduc(
   createReadStream("/path/to/file.ndjson"),
@@ -520,11 +522,12 @@ Note that by default a chunk is processed when the previous one has been pushed 
 
 This behaviour can be changed to transform multiple chunks in parallel (based
 on [parallel-transform](https://www.npmjs.com/package/parallel-transform)). This is useful when transforming chunk is
-slow (ie. async call to a database).
+slow (e.g. async call to a database).
 
 #### Parameters
 
-- `callback`: a function with signature `function(data)` that must return the transformed data or null to ignored it.
+- `callback`: a function with signature `function(data)` that must return the transformed data, or `null` or `undefined` to
+  ignore it.
   Note that the returned value can be a promise.
 - `options`:
     - `parallel`: Number of chunks processed at the same time (default: 1)
@@ -569,7 +572,7 @@ of them is enclosed. The column names follow the same rule. Lines end with `\n`.
 #### Parameters
 
 - `options`:
-    - `separator`: The separator between columns (default : `;`). It cannot hold a double quote or a line break unless
+    - `separator`: The separator between columns (default: `;`). It cannot hold a double quote or a line break unless
       `escape` is `false`
     - `columns`: An object to map each column (default: the keys of the object)
     - `mapper`: A function with signature `function(value)` that must return the value of the current cell. The
@@ -640,53 +643,59 @@ Allows data to be streamed as if it were a json string
 #### Parameters
 
 - `options`:
-    - `arrayWrapper`: The wrapper object
-    - `arrayPropertyName`: The json property name of the array
+    - `arrayWrapper`: An object whose properties are written before the array, which becomes one of its properties
+    - `arrayPropertyName`: The json property name of the array (default: `items`)
+
+Without any of these options, the output is a bare json array.
 
 #### Examples
 
-Stream data as if it where a json array
+Stream data as if it were a json array
 
 ```js
-const { oleoduc, transformIntoJSON, writeData } = require("oleoduc");
+const { oleoduc, transformIntoJSON } = require("oleoduc");
 const { Readable } = require("stream");
+const { createWriteStream } = require("fs");
 
 const source = Readable.from([{ user: "John Doe" }, { user: "Robert Hue" }]);
 
 await oleoduc(
   source,
   transformIntoJSON(),
-  writeData((json) => console.log(json))
+  createWriteStream("/path/to/file.json")
 );
 
-// Json Output
-'[{ user: "John Doe" }, { user: "Robert Hue" }]'
+// --> Output JSON file
+[{"user":"John Doe"},{"user":"Robert Hue"}]
 ```
 
-Stream data as if it where a json object with an array property inside
+Stream data as if it were a json object with an array property inside
 
 ```js
-const { oleoduc, transformIntoJSON, writeData } = require("oleoduc");
+const { oleoduc, transformIntoJSON } = require("oleoduc");
 const { Readable } = require("stream");
+const { createWriteStream } = require("fs");
 
 const source = Readable.from([{ user: "John Doe" }, { user: "Robert Hue" }]);
 
 await oleoduc(
   source,
   transformIntoJSON({ arrayWrapper: { other: "data" }, arrayPropertyName: "users" }),
-  writeData((json) => console.log(json))
+  createWriteStream("/path/to/file.json")
 );
 
-// Json Output
-'{ other: "data", users: [{ user: "John Doe" }, { user: "Robert Hue" }] }'
+// --> Output JSON file
+{"other":"data","users":[{"user":"John Doe"},{"user":"Robert Hue"}]}
 ```
 
-## transformStream([options])
+## transformStream(callback, [options])
 
 Allows chunks of a sub-stream to be streamed as if each was part of the source
 
 #### Parameters
 
+- `callback`: a function with signature `function(data)` that must return a readable stream (can be a promise). The
+  chunks of this stream are pushed in place of `data`
 - `options`:
     - `*`: The rest of the options is passed
       to [stream.Transform](https://nodejs.org/api/stream.html#stream_class_stream_transform)
@@ -697,15 +706,13 @@ Allows chunks of a sub-stream to be streamed as if each was part of the source
 const { oleoduc, transformStream, writeData } = require("oleoduc");
 const { Readable } = require("stream");
 
-const source = createStream();
-source.push("House 1,House 2");
-source.push(null);
+const source = Readable.from(["House 1", "House 2"]);
 
 await oleoduc(
   source,
-  transformStream(data => {
-    var array = getListOfPeopleLivingInTheHouse();
-    return Readable.from(array); //Return a stream
+  transformStream((house) => {
+    const people = getListOfPeopleLivingInTheHouse(house);
+    return Readable.from(people); //Return a stream
   }),
   writeData((name) => console.log(name))
 );
@@ -723,8 +730,8 @@ Allows data to be written somewhere. Note that it must be the last step.
 
 Note that by default a chunk is processed when the previous one has been written (sequentially).
 
-This behaviour can be changed to write multiple chunks in parallel. This is useful when writing chunk is slow (ie. async
-call to a database).
+This behaviour can be changed to write multiple chunks in parallel. This is useful when writing chunk is slow (e.g.
+async call to a database).
 
 #### Parameters
 
@@ -732,8 +739,6 @@ call to a database).
   promise.
 - `options`:
     - `parallel`: Number of chunks processed at the same time (default: 1)
-    - `*`: The rest of the options is passed
-      to [stream.Writable](https://nodejs.org/api/stream.html#stream_class_stream_writable)
 
 #### Examples
 
@@ -748,14 +753,41 @@ await oleoduc(
 );
 ```
 
-Writing data to a file
+Writing data into a database, 10 documents at a time
 
 ```js
 const { oleoduc, writeData } = require("oleoduc");
-const { createWriteStream } = require("fs");
 
 await oleoduc(
   source,
-  createWriteStream(file)
+  writeData((data) => db.insertOne(data), { parallel: 10 })
 );
+```
+
+## writeToStdout()
+
+Allows data to be written to the standard output. Unlike `process.stdout`, which is never ended, the stream it returns
+finishes once every chunk has been written: `oleoduc` resolves.
+
+Its chunks must be strings or buffers.
+
+#### Examples
+
+Write data as csv to the standard output
+
+```js
+const { oleoduc, transformIntoCSV, writeToStdout } = require("oleoduc");
+const { Readable } = require("stream");
+
+const source = Readable.from([{ firstName: "John", lastName: "Doe" }]);
+
+await oleoduc(
+  source,
+  transformIntoCSV(),
+  writeToStdout()
+);
+
+// --> Output:
+firstName;lastName
+John;Doe
 ```

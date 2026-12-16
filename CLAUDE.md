@@ -56,4 +56,5 @@ Every surviving mutant is either killed by a new test or marked with a `// Stryk
   - helpers in `test/testUtils.ts` (`createStream`, `streamArray`, `delay`, `createSlowStream`, `assertErrorMessage`);
   - `it.only` is forbidden by the linter.
 - **Adding a public function**: create `src/<function>.ts`, export it with its types from `src/index.ts`, add `test/<function>-test.ts`, add its name to `EXPECTED_EXPORTS` in `.tools/package-smoke/check.cjs`, then document the function in `README.md` (API section table of contents and a dedicated section).
+- **Keep `README.md` in sync with every change to `src/`.** A change that alters what a user sees of a public function (signature, options and their defaults, returned value, emitted events, errors, output of an example) updates its section of `README.md` in the same branch: parameters, defaults and examples with their output. Run an example whose output you change rather than guessing it. A breaking change also gets its row in `MIGRATION.md`.
 - `dist/` and `.coverage/` are generated and ignored by git: do not edit them.
