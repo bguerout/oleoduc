@@ -824,8 +824,9 @@ await oleoduc(
 
 ## writeToStdout()
 
-Allows data to be written to the standard output. Unlike `process.stdout`, which is never ended, the stream it returns
-finishes once every chunk has been written: `oleoduc` resolves.
+Allows data to be written to the standard output. The stream it returns finishes once every chunk has been written.
+
+`process.stdout` can also be given last to `oleoduc` or `pipeStreams`: it is written to and never ended.
 
 Its chunks must be strings or buffers.
 
