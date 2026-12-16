@@ -1,3 +1,20 @@
+# Migrating from 0.10.x to 0.11.0
+
+Each change below comes with what to do to keep your code working.
+
+## Node.js
+
+| Change | What to do |
+|---|---|
+| Node.js 20 or later is required (`engines`: `>= 20`); CI no longer runs on Node 10 to 19 | Upgrade to a maintained Node.js version. If you cannot, stay on `oleoduc@0.10.x`. |
+| The CommonJS build targets ES2022 instead of ES2015 | Nothing on Node 20 or later. A bundler that targets older runtimes must transpile `oleoduc` itself. |
+
+## writeData
+
+| Change | What to do |
+|---|---|
+| When destroyed with an error, the stream emits it once `destroy()` has returned, as a native stream does, instead of during the call | Nothing if you listen to `error`. Code that reads a state set by its `error` listener right after calling `destroy(err)` must wait for the event instead. |
+
 # Migrating from 0.9.x to 0.10.0
 
 Each change below comes with what to do to keep your code working.

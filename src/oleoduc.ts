@@ -21,8 +21,8 @@ export function oleoduc(
 
     return new Promise((resolve, reject) => {
         wrapper.on("error", (e) => reject(e));
-        // Node 13 and previous do not close a stream once it has finished: Stryker runs on recent versions only
-        // Stryker disable next-line all: see above
+        // A stream created with emitClose: false, or one of the readable-stream package 2.x (parallel-transform),
+        // never closes once it has finished
         last.on("finish", resolve);
         last.on("close", resolve);
     });

@@ -259,10 +259,7 @@ describe("pipeStreams", () => {
         await finish;
     });
 
-    it("should emit finish then close when its last stream is only writable", async function () {
-        if (parseInt(process.versions.node) < 14) {
-            this.skip(); // Node 13 and previous do not close a stream once it has finished
-        }
+    it("should emit finish then close when its last stream is only writable", async () => {
         const chain = pipeStreams(
             new PassThrough({objectMode: true}),
             writeData(() => {}),
@@ -390,12 +387,7 @@ describe("pipeStreams", () => {
         chain.end();
         await delay(() => {}, 50);
 
-        // Node 13 and previous do not always destroy a Transform on error: it may not close there
-        const legacy = parseInt(process.versions.node) < 14;
-        deepStrictEqual(
-            legacy ? events.filter((event) => event !== "close") : events,
-            legacy ? ["error"] : ["error", "close"],
-        );
+        deepStrictEqual(events, ["error", "close"]);
     });
 
     it("should not finish once its first stream has failed when its last one is readable", async () => {
@@ -410,12 +402,7 @@ describe("pipeStreams", () => {
         chain.end();
         await delay(() => {}, 50);
 
-        // Node 13 and previous do not always destroy a Transform on error: it may not close there
-        const legacy = parseInt(process.versions.node) < 14;
-        deepStrictEqual(
-            legacy ? events.filter((event) => event !== "close") : events,
-            legacy ? ["error"] : ["error", "close"],
-        );
+        deepStrictEqual(events, ["error", "close"]);
     });
 
     it("should wait for an http response given last to finish", () => {
@@ -530,7 +517,6 @@ describe("pipeStreams", () => {
         chain.resume();
         chain.end("a");
         await new Promise((resolve) => chain.on("finish", resolve));
-        last.destroy(); // Node 12 and previous do not close a stream once it has ended
         await lastClose;
         await delay(() => {}, 20);
 
@@ -662,8 +648,6 @@ describe("pipeStreams", () => {
         chain.end("a");
         await new Promise((resolve) => last.on("finish", resolve));
         await delay(() => {}, 20);
-        first.destroy(); // Node 12 and previous do not close a stream once it has ended
-        last.destroy();
         await delay(() => {}, 20);
 
         strictEqual(closes, 1);
@@ -707,7 +691,6 @@ describe("pipeStreams", () => {
         legacy.emit("end");
         last.resume();
         await new Promise((resolve) => last.on("finish", resolve));
-        last.destroy(); // Node 12 and previous do not close a stream once it has ended
         await delay(() => {}, 20);
 
         deepStrictEqual(events, ["finish", "close"]);
@@ -904,18 +887,11 @@ describe("pipeStreams", () => {
         return events;
     }
 
-    it("should end once its output has been read when a stream destroyed on error fails", async function () {
-        if (parseInt(process.versions.node) < 14) {
-            this.skip(); // Node 13 and previous do not destroy a stream on error
-        }
-
+    it("should end once its output has been read when a stream destroyed on error fails", async () => {
         deepStrictEqual(await eventsOfChainFailingWith(failOnC()), ["a", "b", "error", "end", "close"]);
     });
 
-    it("should end once its output has been read when accumulateData fails", async function () {
-        if (parseInt(process.versions.node) < 14) {
-            this.skip(); // Node 13 and previous do not destroy a stream on error
-        }
+    it("should end once its output has been read when accumulateData fails", async () => {
         const failing = accumulateData(async (acc: null, data: string, flush: (data: string) => Promise<void>) => {
             if (data === "c") {
                 throw new Error("boom");
@@ -1024,9 +1000,6 @@ describe("pipeStreams", () => {
         process.on("uncaughtException", (e: Error) => caught.push(e.message));
         try {
             await run();
-        } catch (e) {
-            // Node 12 and previous throw it synchronously, out of the write that fails
-            caught.push((e as Error).message);
         } finally {
             process.removeAllListeners("uncaughtException");
             listeners.forEach((listener) => process.on("uncaughtException", listener));

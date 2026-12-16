@@ -5,7 +5,6 @@ export type WriteDataCallback<TInput> = (data: TInput) => void | unknown;
 
 type ParallelOnWrite<TInput> = (chunk: TInput, callback: (e?: Error | null) => void) => void;
 type ParallelOnDrain = () => void;
-type ErrorState = {_writableState: {errorEmitted: boolean}};
 
 class ParallelWrite<TInput> extends Writable {
     private _maxParallel: number;
@@ -25,35 +24,11 @@ class ParallelWrite<TInput> extends Writable {
         this._ondrain = null;
     }
 
-    _destroy(err: Error | null) {
-        // Emitted at once: Node 13 and previous unpipe a stream on close, and a write in between would fail
-        if (err) {
-            // Marked as Node does: Node 13 and previous emit the error again when destroyed a second time with it,
-            // as stream.pipeline does. Stryker runs on recent versions only, which never do
-            // Stryker disable next-line BooleanLiteral,AssignmentExpression: see above
-            (this as unknown as ErrorState)._writableState.errorEmitted = true;
-            try {
-                this.emit("error", err);
-            } catch (e) {
-                // Nobody listens: recent versions ignore an error thrown in _destroy. Throw it out of it, as a native
-                // stream does, so that it is not lost
-                process.nextTick(() => {
-                    throw e;
-                });
-            }
-        }
-        this.emit("close");
-    }
-
     _write(chunk: TInput, enc: BufferEncoding, callback: ParallelOnDrain) {
         this._running++;
 
         this._onWrite(chunk, (err) => {
-            // Once destroyed, recent versions (the only ones Stryker runs on) ignore a second destroy and a write callback
-            // Stryker disable next-line ConditionalExpression: see above
-            if (this.destroyed) return;
             if (err) {
-                // _destroy emits the error, once even when a listener destroys the stream with it
                 this.destroy(err);
                 return;
             }

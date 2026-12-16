@@ -34,7 +34,7 @@ The library is used by other projects through its high-level functions (`oleoduc
 - An intended change stated in a commit or the PR description → the `compat` advisor checks it is flagged for the version bump.
 - Stream mechanics with no difference of output (backpressure, a callback called twice, a pending promise) → the `streams` advisor.
 - Missing tests for the new behaviour → the `tests` advisor.
-- Node 10 compatibility, ESM/CJS output, README → the `compat` advisor.
+- Node 20 compatibility, ESM/CJS output, README → the `compat` advisor.
 
 ## Inputs
 

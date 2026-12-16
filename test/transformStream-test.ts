@@ -131,10 +131,7 @@ describe("transformStream", () => {
         ok(maxBuffered <= stream.readableHighWaterMark, `${maxBuffered} chunks buffered`);
     });
 
-    it("should reject when resuming a returned stream throws", async function () {
-        if (parseInt(process.versions.node) < 17) {
-            this.skip(); // Node 16 and previous do not catch an error thrown in _read
-        }
+    it("should reject when resuming a returned stream throws", async () => {
         const returned = new Readable({objectMode: true, read() {}});
         returned.push("x");
         returned.push("y");

@@ -22,8 +22,8 @@ export class Duplexer extends Duplex {
         this.output.on("end", () => this.push(null));
         this.output.on("close", () => {
             this.outputClosed = true;
-            // Without autoDestroy (off by default up to Node 13), a stream never closes by itself: close with the output.
-            // With it, close only when the output closes before its end: the chain will never end then
+            // Created with autoDestroy: false, the chain never closes by itself: close with the output.
+            // Otherwise, close only when the output closes before its end: the chain will never end then
             const closesByItself = stateOf(this)._readableState.autoDestroy;
             if (!closesByItself || !stateOf(this.output)._readableState.endEmitted) {
                 this.emit("close");

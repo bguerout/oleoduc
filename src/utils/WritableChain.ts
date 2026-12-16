@@ -27,8 +27,8 @@ export class WritableChain extends Writable {
         this.input.on("finish", () => this.end());
         this.output.on("close", () => {
             this.outputClosed = true;
-            // Without autoDestroy (off by default up to Node 13), a stream never closes by itself: close with the output.
-            // With it, close only when the output closes before it has finished: the chain will never finish then
+            // Created with autoDestroy: false, the chain never closes by itself: close with the output.
+            // Otherwise, close only when the output closes before it has finished: the chain will never finish then
             if (!stateOf(this)!.autoDestroy || !hasFinished(this.output)) {
                 this.emit("close");
             }

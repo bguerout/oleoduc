@@ -154,10 +154,7 @@ describe("oleoduc", () => {
         deepStrictEqual(result, ["a"]);
     });
 
-    it("should resolve when the last stream is only readable", async function () {
-        if (parseInt(process.versions.node) < 14) {
-            this.skip(); // Node 13 and previous do not close a readable stream once it has ended
-        }
+    it("should resolve when the last stream is only readable", async () => {
         const source = streamArray(["a", "b"]);
         source.resume();
 
@@ -181,10 +178,7 @@ describe("oleoduc", () => {
         }
     });
 
-    it("should end the streams after one destroyed on error", async function () {
-        if (parseInt(process.versions.node) < 14) {
-            this.skip(); // Node 13 and previous do not destroy a stream on error
-        }
+    it("should end the streams after one destroyed on error", async () => {
         const last = writeData(() => {});
         let finished = false;
         last.on("finish", () => (finished = true));
